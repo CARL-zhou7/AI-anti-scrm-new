@@ -9,8 +9,10 @@ import com.aiscam.antiscam.admin.web.AdminScenarioController;
 import com.aiscam.antiscam.common.error.GlobalExceptionHandler;
 import com.aiscam.antiscam.common.web.RequestIdFilter;
 import com.aiscam.antiscam.config.*;
+import com.aiscam.antiscam.home.service.HomeNewsFeed;
 import com.aiscam.antiscam.home.service.HomeService;
 import com.aiscam.antiscam.home.web.HomeController;
+import com.aiscam.antiscam.home.web.dto.NewsItem;
 import com.aiscam.antiscam.simulation.web.SimulationController;
 import com.aiscam.antiscam.simulation.service.SimulationService;
 import com.aiscam.antiscam.simulation.service.SimulationTransitions;
@@ -58,9 +60,14 @@ class AuthHomeSmokeTest {
     @MockitoBean SimulationOrchestrator orchestrator;
     @MockitoBean SimulationEventHub hub;
     @MockitoBean ContentService content;
+    @MockitoBean HomeNewsFeed newsFeed;
 
     @BeforeEach
     void user() {
+        when(newsFeed.topNews()).thenReturn(List.of(
+                new NewsItem("警方破获跨境冒充检警诈骗案", "反诈新闻", "联合新闻网", "2026-11-26", "https://udn.com/news/story/124490/9904284"),
+                new NewsItem("警方拦阻假投资诈骗", "反诈新闻", "台北市政府警察局", "2026-11-27", "https://police.gov.taipei/News_Content.aspx?n=AB&sms=CD&s=EF"),
+                new NewsItem("假客服诈骗提醒", "反诈新闻", "联合新闻网", "2026-11-30", "https://udn.com/news/story/124490/9904290")));
         User user = mock(User.class);
         when(user.getId()).thenReturn(101L);
         when(user.getUsername()).thenReturn("李雷");
@@ -248,9 +255,11 @@ class AuthHomeSmokeTest {
                 .andExpect(jsonPath("$.data.entries[0]").value("CONFIGURATION"));
         mvc.perform(get(BASE + "/news").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(3))
-                .andExpect(jsonPath("$.data[0].publishedAt").value("2026-11-04"))
-                .andExpect(jsonPath("$.data[0].category").value("真实案例"))
-                .andExpect(jsonPath("$.data[0].url").value("https://gaj.wuhan.gov.cn/jmzx/jwdt/202611/t20261104_2873716.html"));
+                .andExpect(jsonPath("$.data[0].publishedAt").value("2026-11-26"))
+                .andExpect(jsonPath("$.data[0].category").value("反诈新闻"))
+                .andExpect(jsonPath("$.data[0].url").value("https://udn.com/news/story/124490/9904284"))
+                .andExpect(jsonPath("$.data[1].url").value("https://police.gov.taipei/News_Content.aspx?n=AB&sms=CD&s=EF"))
+                .andExpect(jsonPath("$.data[2].url").value("https://udn.com/news/story/124490/9904290"));
         mvc.perform(post(BASE + "/auth/logout").session(session).header("X-CSRF-TOKEN", oldToken))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
         String fresh = token(csrf(session));

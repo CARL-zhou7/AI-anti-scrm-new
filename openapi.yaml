@@ -14093,11 +14093,11 @@ components:
       - code: OK
         message: 成功
         data:
-        - title: 江汉警方拦截两起投资诈骗现金交付，止损20万元
-          category: 真实案例
-          source: 武汉市公安局
-          publishedAt: '2026-11-04'
-          url: https://gaj.wuhan.gov.cn/jmzx/jwdt/202611/t20261104_2873716.html
+        - title: 警方破获跨境冒充检警诈骗案，22人到案
+          category: 反诈新闻
+          source: 联合新闻网
+          publishedAt: '2026-11-26'
+          url: https://udn.com/news/story/124490/9904284
         requestId: 4aca43db-cd49-4b77-9abc-7e3490b55185
     AvatarUploadResponse:
       type: object

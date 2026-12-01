@@ -108,6 +108,28 @@ describe('phase 1 smoke', () => {
     view.unmount()
   })
 
+  it('refreshes original article links in place and stops polling when leaving home', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.spyOn(homeApi, 'getHome').mockResolvedValue({ title: '平台首页', introduction: '平台介绍',
+      newsState: 'EMPTY', entries: [] })
+    const getNews = vi.spyOn(homeApi, 'getNews').mockResolvedValueOnce([]).mockResolvedValue([
+      { title: '警方拦截虚假理财诈骗', category: '反诈新闻', source: '发布机构',
+        publishedAt: '2026-12-01', url: 'https://example.com/articles/latest' },
+    ])
+    const view = mount(HomeView, { global: { stubs: { RouterLink: true } } })
+    try {
+      await flushPromises()
+      expect(view.find('[data-testid="home-news-empty"]').exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(view.get('.news-card a').attributes('href')).toBe('https://example.com/articles/latest')
+    } finally {
+      view.unmount()
+      await vi.advanceTimersByTimeAsync(60_000)
+      vi.useRealTimers()
+    }
+    expect(getNews).toHaveBeenCalledTimes(2)
+  })
+
   it('validates confirmation then returns to login without authenticating', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/register', component: RegisterView }, { path: '/login', component: { template: '<div>登录</div>' } },

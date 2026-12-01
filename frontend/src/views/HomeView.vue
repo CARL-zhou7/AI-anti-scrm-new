@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { homeApi } from '../api/home'
 import type { HomePayload, NewsPayload } from '../api/types'
 import NewsSection from '../components/NewsSection.vue'
 
 const home = ref<HomePayload | null>(null), busy = ref(false), error = ref('')
 const news = ref<NewsPayload>([])
+let mounted = false
+let newsTimer: ReturnType<typeof setTimeout>
 async function load() {
   busy.value = true; error.value = ''; home.value = null
   try {
@@ -15,7 +17,24 @@ async function load() {
   } catch (e) { error.value = e instanceof Error ? e.message : '首页加载失败，请重试' }
   finally { busy.value = false }
 }
-onMounted(load)
+async function refreshNews() {
+  if (home.value && !document.hidden) {
+    try {
+      const articles = await homeApi.getNews()
+      if (mounted) news.value = articles
+    } catch { /* Keep the latest visible articles until the next refresh. */ }
+  }
+  if (mounted) newsTimer = setTimeout(refreshNews, 60_000)
+}
+onMounted(() => {
+  mounted = true
+  void load()
+  newsTimer = setTimeout(refreshNews, 60_000)
+})
+onUnmounted(() => {
+  mounted = false
+  clearTimeout(newsTimer)
+})
 </script>
 
 <template>
