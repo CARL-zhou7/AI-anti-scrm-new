@@ -12,4 +12,9 @@ public final class TrustRiskRules {
         return "综合当前信任程度与本轮行为评估：" + behaviourReason
                 + (actualFraud ? "已发生实际受骗，持续往来仍有追加风险。" : "尚未实际受骗，付款仍受行动门槛与资金约束。");
     }
+
+    public static String fundsReason(long paidThisRound, boolean actualFraud, boolean stopped) {
+        String payment = paidThisRound > 0 ? "本轮实际支付" + paidThisRound + "元。" : "本轮没有实际付款。";
+        return payment + reason(actualFraud, stopped, "");
+    }
 }

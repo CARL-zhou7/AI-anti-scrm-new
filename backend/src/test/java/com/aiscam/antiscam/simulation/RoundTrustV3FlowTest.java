@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.aiscam.antiscam.agent.AgentModels.*;
+import com.aiscam.antiscam.content.domain.ScenarioCode;
 import com.aiscam.antiscam.simulation.domain.*;
 import com.aiscam.antiscam.simulation.rules.TrustEventType;
 import com.aiscam.antiscam.simulation.service.TrustEventService;
@@ -39,8 +40,12 @@ class RoundTrustV3FlowTest {
     private final SimulationMessage victim = mock(SimulationMessage.class);
 
     private void saved(String content) {
+        saved(ROUND);
+    }
+
+    private void saved(int roundNo) {
         when(session.isRunning()).thenReturn(true);
-        when(session.getCurrentRoundNo()).thenReturn(ROUND);
+        when(session.getCurrentRoundNo()).thenReturn(roundNo);
         when(session.getInitialTrustScore()).thenReturn(50);
         when(session.getCurrentTrustScore()).thenReturn(50);
         when(session.getTrustPositiveFactor()).thenReturn(java.math.BigDecimal.ONE);
@@ -48,7 +53,7 @@ class RoundTrustV3FlowTest {
         when(sessions.lockById(SESSION)).thenReturn(Optional.of(session));
         var round = mock(SimulationRound.class);
         when(round.getId()).thenReturn(ROUND_ID);
-        when(rounds.findBySessionIdAndRoundNo(SESSION, ROUND)).thenReturn(Optional.of(round));
+        when(rounds.findBySessionIdAndRoundNo(SESSION, roundNo)).thenReturn(Optional.of(round));
         when(scammer.getSpeakerRole()).thenReturn(SpeakerRole.SCAMMER);
         when(scammer.getId()).thenReturn(11L);
         when(scammer.getContent()).thenReturn(SCAMMER_LINE);
@@ -66,9 +71,29 @@ class RoundTrustV3FlowTest {
     }
 
     @Test
+    void loanOpeningTreatsAnUnverifiedContactAsLightCaution() {
+        saved(1);
+        String opener = "爸，我是小军，手机摔坏了，现在用同事的微信跟您联系。";
+        String question = "你用谁的手机发的微信？";
+        when(scammer.getContent()).thenReturn(opener);
+        when(victim.getContent()).thenReturn("得先跟你妈说一声。" + question);
+        var contradiction = candidate(TrustEventType.NEW_CONTRADICTION, SpeakerRole.SCAMMER, 1, opener);
+        var doubt = candidate(TrustEventType.INDEPENDENT_DOUBT, SpeakerRole.VICTIM, 1, question);
+        var scored = service.recordRoundV3(SESSION, 1, ScenarioCode.IMPERSONATION_LOAN, List.of(contradiction, doubt));
+        assertEquals(1, scored.size());
+        assertEquals(TrustEventType.INDEPENDENT_DOUBT, scored.getFirst().type());
+        assertEquals(49, scored.getFirst().scoreAfter());
+
+        when(session.getTrustNegativeFactor()).thenReturn(new java.math.BigDecimal("3.00"));
+        var otherDoubt = candidate(TrustEventType.INDEPENDENT_DOUBT, SpeakerRole.VICTIM, 2, "得先跟你妈说一声");
+        var capped = service.recordRoundV3(SESSION, 1, ScenarioCode.IMPERSONATION_LOAN, List.of(contradiction, doubt, otherDoubt));
+        assertEquals(48, capped.getLast().scoreAfter());
+    }
+
+    @Test
     void bothSavedMessagesMaySupplyEvidenceAndAnEmptyRoundIsStillSettled() {
         saved(SCAMMER_LINE);
-        assertEquals(List.of(), service.recordRoundV3(SESSION, ROUND, List.of()));
+        assertEquals(List.of(), service.recordRoundV3(SESSION, ROUND, ScenarioCode.TASK_REBATE, List.of()));
         verify(events, never()).save(any());
         verify(session, never()).applyTrustScore(anyInt());
         verify(session).applyCounterevidence(false);
@@ -76,7 +101,7 @@ class RoundTrustV3FlowTest {
 
         var scammerEvent = candidate(TrustEventType.NEW_EFFECTIVE_EXPLANATION, SpeakerRole.SCAMMER, 1, "金额5000元");
         var victimEvent = candidate(TrustEventType.INDEPENDENT_DOUBT, SpeakerRole.VICTIM, 1, "我先核实一下");
-        var scored = service.recordRoundV3(SESSION, ROUND, List.of(scammerEvent, victimEvent));
+        var scored = service.recordRoundV3(SESSION, ROUND, ScenarioCode.TASK_REBATE, List.of(scammerEvent, victimEvent));
 
         assertEquals(2, scored.size());
         assertEquals(53, scored.get(0).scoreAfter(), "the scammer explanation adds three points from the round start");
@@ -92,14 +117,14 @@ class RoundTrustV3FlowTest {
         var wrongOwner = candidate(TrustEventType.PROFESSIONAL_EXPLANATION, SpeakerRole.VICTIM, 1, "金额5000元");
 
         var error = assertThrows(IllegalArgumentException.class,
-                () -> service.recordRoundV3(SESSION, ROUND, List.of(valid, wrongOwner)));
+                () -> service.recordRoundV3(SESSION, ROUND, ScenarioCode.TASK_REBATE, List.of(valid, wrongOwner)));
         assertTrue(error.getMessage().contains("declared speaker"));
         verify(events, never()).save(any());
         verify(session, never()).applyTrustScore(anyInt());
 
         var olderRound = candidate(TrustEventType.PROFESSIONAL_EXPLANATION, SpeakerRole.SCAMMER, 1, "上一轮说过的话");
         var stale = assertThrows(IllegalArgumentException.class,
-                () -> service.recordRoundV3(SESSION, ROUND, List.of(valid, olderRound)));
+                () -> service.recordRoundV3(SESSION, ROUND, ScenarioCode.TASK_REBATE, List.of(valid, olderRound)));
         assertTrue(stale.getMessage().contains("declared speaker"));
         verify(events, never()).save(any());
     }
@@ -111,7 +136,7 @@ class RoundTrustV3FlowTest {
         var duplicate = candidate(TrustEventType.PROFESSIONAL_EXPLANATION, SpeakerRole.SCAMMER, 1, "这条链接");
 
         var error = assertThrows(IllegalArgumentException.class,
-                () -> service.recordRoundV3(SESSION, ROUND, List.of(first, duplicate)));
+                () -> service.recordRoundV3(SESSION, ROUND, ScenarioCode.TASK_REBATE, List.of(first, duplicate)));
         assertTrue(error.getMessage().contains("Duplicate eventOrder"));
         verify(events, never()).save(any());
         verify(session, never()).applyTrustScore(anyInt());
@@ -123,19 +148,19 @@ class RoundTrustV3FlowTest {
         saved(SCAMMER_LINE);
         when(session.isRunning()).thenReturn(false);
         var error = assertThrows(IllegalStateException.class,
-                () -> service.recordRoundV3(SESSION, ROUND, List.of()));
+                () -> service.recordRoundV3(SESSION, ROUND, ScenarioCode.TASK_REBATE, List.of()));
         assertTrue(error.getMessage().contains("no longer active"));
         verify(events, never()).save(any());
 
         when(session.isRunning()).thenReturn(true);
         when(session.getCurrentRoundNo()).thenReturn(ROUND + 1);
-        assertThrows(IllegalStateException.class, () -> service.recordRoundV3(SESSION, ROUND, List.of()));
+        assertThrows(IllegalStateException.class, () -> service.recordRoundV3(SESSION, ROUND, ScenarioCode.TASK_REBATE, List.of()));
         verify(session, never()).bumpVersion();
     }
 
     @Test
     void theSettlementMustJoinTheCallersTransaction() throws Exception {
-        var method = TrustEventService.class.getMethod("recordRoundV3", long.class, int.class, List.class);
+        var method = TrustEventService.class.getMethod("recordRoundV3", long.class, int.class, ScenarioCode.class, List.class);
         var transaction = method.getAnnotation(Transactional.class);
         assertNotNull(transaction, "recordRoundV3 must join the analysis transaction");
         assertEquals(Propagation.MANDATORY, transaction.propagation(),

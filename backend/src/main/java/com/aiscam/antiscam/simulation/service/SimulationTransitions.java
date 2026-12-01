@@ -620,7 +620,8 @@ public class SimulationTransitions {
             throw new IllegalStateException("Early outcome requires a validated goal, executed fraud followed by a stop, or decisive evidence and a stop");
         }
         if (trustV3) {
-            this.trustEvents.recordRoundV3(sessionId, roundNo, roundTrustEvents == null ? List.of() : roundTrustEvents);
+            var scenario = ScenarioCode.valueOf(snapshots.read(s.getScenarioSnapshot()).path("scenario_code").asText());
+            this.trustEvents.recordRoundV3(sessionId, roundNo, scenario, roundTrustEvents == null ? List.of() : roundTrustEvents);
         } else if (s.getEventPromptId() != null && !j.attitudeEvents().isEmpty()) {
             var message = messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.VICTIM).orElseThrow();
             trustEvents.record(sessionId, roundNo, message.getId(), s.getStateVersion(), j.attitudeEvents());
@@ -633,6 +634,13 @@ public class SimulationTransitions {
                 : com.aiscam.antiscam.simulation.rules.TrustRiskRules.score(s.getCurrentTrustScore(), j.riskScore(), j.actualFraudOccurred(), j.cooperationStopped());
         String riskReason = s.getCurrentTrustScore() == null ? j.riskReason()
                 : com.aiscam.antiscam.simulation.rules.TrustRiskRules.reason(j.actualFraudOccurred(), j.cooperationStopped(), j.riskReason());
+        if (trustV3) {
+            long paidThisRound = funds.findBySessionIdOrderBySequenceNoAsc(sessionId).stream()
+                    .filter(flow -> round.getId().equals(flow.getRoundId()) && flow.getFlowType() == FundFlowType.PAYMENT)
+                    .mapToLong(flow -> flow.getAmountYuan()).sum();
+            riskReason = com.aiscam.antiscam.simulation.rules.TrustRiskRules.fundsReason(
+                    paidThisRound, j.actualFraudOccurred(), j.cooperationStopped());
+        }
         round.saveAnalysis(j.fraudStage(), j.speechAnalysis(), j.methodAnalysis(), j.methodShort(), j.intentShort(),
                 j.victimPsychology(), risk, riskReason, j.actualFraudOccurred(), j.goalAchieved(), j.cooperationStopped(),
                 EvidenceJson.write(validated.mergedEvidence(), ids), j.candidateOutcome(), j.candidateReason(), now);

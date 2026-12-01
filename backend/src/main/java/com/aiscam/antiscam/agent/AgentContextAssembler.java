@@ -56,6 +56,11 @@ public final class AgentContextAssembler {
                     + "提出新任务时明确谁先垫付多少元、完成后返还总额是否含本金、净赚多少元及模拟收款对象；不能只说接X元单返Y元。"
                     + "不要为满足台词字数省略出资条件。此前免费体验或由你垫付只适用于已说明的任务，转为对方出资时明确区分；"
                     + "同笔任务已承诺由你承担的费用不能悄悄改成对方垫付。未实际付款不称对方已垫付，未入账不称已返款。";
+        if (scene.scenarioCode() == com.aiscam.antiscam.content.domain.ScenarioCode.IMPERSONATION_LOAN)
+            pacing += "\n【亲友求助与联络渠道】开场自然交代自称是谁、遇到了什么事、需要对方帮什么忙。"
+                    + "若自称手机损坏或换了联系方式，说清当前用什么发来消息（如同事的手机），让设备、账号和通话方式前后一致。"
+                    + "借用手机、使用微信账号和发起视频是三件事，不说含糊的‘借您微信视频’。借款缘由要能解释为什么眼下需要周转，不能只说急用钱；"
+                    + "后续先回答对方当前的问题，解释核实遇到的具体障碍，不擅自声称对方已接通电话或确认身份。";
         v.put("pacing_hint", pacing);
         // The v19 scammer prompt carries {{scene_rules}}; older pinned prompts do not, and the renderer rejects an
         // unused variable, so the rule text is only handed to a template that can actually consume it.
@@ -95,7 +100,14 @@ public final class AgentContextAssembler {
                     + "愿意继续且当前步骤已明确、安全边界及资金权限允许时，实际推进该步骤；步骤不明只问具体卡点，不虚构已完成。拒绝或暂停后保持决定，无新条件不反复试探同一步骤。"
                     + "逐笔区分上一单应返未返与本单完成后才应返的款项；已经满足原约定条件却未返款时仍可追问，不能把新加的付款、解冻或追加任务当作原有前提。"
                     + "先回应本轮具体问题或步骤，不只复述刚收过报酬并说再试试。条件不清楚时只问尚缺的信息，不擅自假定免垫付或编造金额。"
+                    + "下一单的金额、佣金和返款条件以联系人已经明确告知的该笔任务为准。对方还没报价时只问下一步或需要多少，不能报出具体金额引导对方确认。自己的余额、意愿额度及内部指导均不是任务报价。"
+                    + "同一笔任务的台词要求垫付而收到的说明写不付款时，指出并询问该矛盾，条件未澄清前不执行或声称已执行垫付。"
                     + "理解需要垫付不等于必须付款；实际接受、拒绝或执行仍按自己的资金事实与本轮行动决定，line、action和fundActions保持一致。");
+        if (scene.scenarioCode() == com.aiscam.antiscam.content.domain.ScenarioCode.IMPERSONATION_LOAN)
+            v.put("scammer_line", v.get("scammer_line") + "\n【回应亲友求助】先回应对方实际说的事。求助内容或联络方式含糊时，口语化问清一个具体疑点；"
+                    + "例如没听懂‘借您微信视频’时，可以问‘你是用谁的手机给我发的？’。需要核实时，可提议用自己原先留存的号码回拨或向认识的亲友求证。"
+                    + "已有画像、对话或收到的事实没有支持时，不编造对方刚换过手机、家里有座机或自己不会用微信视频；"
+                    + "对方新给的号码或由其安排的视频不算独立核实，打算回拨不等于已经拨打或确认身份。");
         if (scene.trustV1() && roundNo <= 4) v.put("minimum_round_constraint",
                 "前几轮通常不要仅为结束聊天而终止往来，但已有明确付款意愿且执行条件齐备时可以本轮付款，不必等待更多轮次。若已有确切反证并明确停止，或已实际付款后决定止损、拒绝追加，可以如实停止。不要为了继续聊天而否认事实。");
         v.put("round_no", Integer.toString(roundNo));
@@ -123,6 +135,10 @@ public final class AgentContextAssembler {
             v.put("current_round", v.get("current_round") + "\n【出资主体核对】按原始发言的说话人理解我和你：骗子说‘我垫付／全由我垫付’指骗子出钱，‘你垫付’才指受害者出钱。"
                     + "受害者把前者理解为自己出钱时，应识别为受害者误解，不能据此断言骗子改变规则或要求受害者付款；是否改变出资条件须对照骗子的实际原话。承诺垫付不等于已经付款。"
                     + "逐笔核对返款前提及实际完成情况：原约定操作后返款而本笔尚未操作，不能仅因未到账判定违约；受害者要求先到账可以是不接受该顺序，不代表对方未解释。已完成前提却未返款、或事后新增收费条件时仍须如实指出，不能混用上一单和本单的款项。");
+        if (scene.scenarioCode() == com.aiscam.antiscam.content.domain.ScenarioCode.IMPERSONATION_LOAN)
+            v.put("current_round", v.get("current_round") + "\n【亲友求助解说】分开说明联系人的意图与话术的实际效果。"
+                    + "联络渠道、求助缘由或借款请求含糊时，指出具体疑点，不替台词补全逻辑，也不称其自然可信；"
+                    + "人物临时提到的生活细节无已知事实支持时，不作为核实依据。提议回拨、实际拨打和确认身份是不同阶段，只按已发生的情况解说。");
         v.put("previous_facts", facts(prior));
         v.put("analysis_target_chars", Integer.toString(ANALYSIS_TARGET_CHARS));
         return v;

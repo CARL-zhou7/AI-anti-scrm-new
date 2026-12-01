@@ -26,10 +26,13 @@ final class PayoutClaims {
     private static final Pattern ADDITIONAL = Pattern.compile("(?:又|再次|另外|另行|额外)(?:已经?|实际|向你|给你|向您|给您){0,3}(?:发放|支付|转|返|退)");
     private static final Pattern INCOMING = Pattern.compile("^(?:你|您)(?:这边|这笔|刚刚|刚才|的|[0-9]+元|订单|款项|\\s)*(?:已经?|完成|实际|成功)?(?:付款|支付|转账|付了|转了)|(?:已收到|收到|看到).{0,6}(?:你|您).{0,10}(?:支付|付款|转账|转来|付)|^(?:我|我们|平台|商家)(?:这边)?(?:已经?|实际|刚刚)?收到");
     private static final Pattern MATERIAL = Pattern.compile("(?:截图|界面|屏幕|页面|图片).{0,4}(?:显示|写着|标注)");
+    // shortcut: recognize explicit payout materials in dialogue, extend when new wording is observed.
+    private static final Pattern PAYOUT_MATERIAL = Pattern.compile("(?:转账|退款|返款|到账|支付|入账|收款)(?:截图|凭证)|到账通知"
+            + "|(?:截图|凭证)[^。；！？\\n]{0,15}(?:显示|写着|标注)[^。；！？\\n]{0,20}(?:转入|转账|到账|退款|返款|入账|发放)");
     private static final Pattern EXECUTION = Pattern.compile("已经?|实际|成功|完成|(?:返|退|转)(?:还|回|给|款|账)*了|到账了");
 
     static String correctReceiptDenial(String text, String contactLine, String contactAction, FundsContext context) {
-        if (text == null || context == null || !context.v3()) return text;
+        if (text == null || context == null || !context.v3() || hasPayoutMaterial(contactLine, contactAction)) return text;
         for (String source : List.of(contactLine, contactAction == null ? "" : contactAction)) {
             for (var claim : claims(source)) {
                 if (claim.newPayment() || context.existingFlows().stream()
@@ -80,10 +83,11 @@ final class PayoutClaims {
     }
 
     static void validate(String line, String action, List<FundAction> actions, FundsContext context) {
+        boolean hasMaterial = hasPayoutMaterial(line, action);
         for (String text : List.of(line == null ? "" : line, action == null ? "" : action)) {
             for (var claim : claims(text)) {
                 boolean current = actions.stream().anyMatch(a -> matches(claim, a.type(), a.amountYuan()));
-                boolean saved = !claim.newPayment() && context.existingFlows().stream()
+                boolean saved = !claim.newPayment() && (!hasMaterial || claim.historical()) && context.existingFlows().stream()
                         .anyMatch(f -> matches(claim, f.getFlowType(), f.getAmountYuan()));
                 if (!current && !saved) throw AgentOutputParser.fail(AgentCallException.Category.DIALOGUE,
                         "completed payout claim requires a matching fund action; 出款金额=" + claim.amount()
@@ -91,6 +95,11 @@ final class PayoutClaims {
                         + "；当前出款必须有对应动作，确认旧款只能引用同类已保存流水。任务金额、受害者付款及未来承诺不要写成已出款。若无对应可用流水且未实际出款，删除该到账/返款说法，改为尚未出款或明确的模拟收益展示；不要新增虚假fundActions凑校验。");
             }
         }
+    }
+
+    private static boolean hasPayoutMaterial(String line, String action) {
+        return (line != null && PAYOUT_MATERIAL.matcher(line).find())
+                || (action != null && PAYOUT_MATERIAL.matcher(action).find());
     }
 
     static void validateAction(FundAction action, String line, String behavior, FundsContext context,

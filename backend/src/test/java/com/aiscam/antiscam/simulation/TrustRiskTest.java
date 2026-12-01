@@ -5,6 +5,10 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TrustRiskTest {
+    @Test void currentPaymentIsSeparateFromHistoricalFraud() {
+        assertTrue(TrustRiskRules.fundsReason(0, true, false).startsWith("本轮没有实际付款。"));
+        assertTrue(TrustRiskRules.fundsReason(100, true, false).startsWith("本轮实际支付100元。"));
+    }
     @Test void trustAndBehaviourIndependentlyAffectRisk() {
         for (int behaviour : new int[]{0,25,50,75,100}) {
             int previous=-1;

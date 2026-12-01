@@ -39,6 +39,11 @@ public final class TrustV3Rules {
 
     public static ScoreResult score(int initialScore, int currentScore, BigDecimal positiveFactor, BigDecimal negativeFactor,
             List<V3Event> events, Set<String> activeSubjects, Map<String, CounterevidenceLevel> highestLevels) {
+        return score(initialScore, currentScore, positiveFactor, negativeFactor, events, activeSubjects, highestLevels, false);
+    }
+
+    public static ScoreResult score(int initialScore, int currentScore, BigDecimal positiveFactor, BigDecimal negativeFactor,
+            List<V3Event> events, Set<String> activeSubjects, Map<String, CounterevidenceLevel> highestLevels, boolean loanOpening) {
         if (initialScore < 0 || initialScore > 100 || currentScore < 0 || currentScore > 100
                 || !validFactor(positiveFactor) || !validFactor(negativeFactor)) {
             throw new IllegalArgumentException("Invalid trust parameters");
@@ -47,6 +52,7 @@ public final class TrustV3Rules {
         var highest = new LinkedHashMap<>(highestLevels == null ? Map.of() : highestLevels);
         var scored = new ArrayList<ScoredEvent>();
         int before = currentScore;
+        int openingDoubtBudget = 2;
         for (V3Event event : events) {
             var type = event.type();
             if (type == TrustEventType.DECISIVE_COUNTEREVIDENCE) {
@@ -70,14 +76,20 @@ public final class TrustV3Rules {
                         0, before, before, null, null, false));
                 continue;
             }
-            int base = type.baseDeltaV3();
+            boolean openingDoubt = loanOpening && type == TrustEventType.INDEPENDENT_DOUBT;
+            int base = openingDoubt ? -1 : type.baseDeltaV3();
             if (type.positiveInV3() && !active.isEmpty()) {
                 scored.add(new ScoredEvent(type, event.subjectKey(), event.progressKey(), base, positiveFactor,
                         0, before, before, null, null, true));
                 continue;
             }
             BigDecimal factor = base > 0 ? positiveFactor : base < 0 ? negativeFactor : BigDecimal.ONE;
-            int after = clamp(before + nominal(base, factor));
+            int delta = nominal(base, factor);
+            if (openingDoubt) {
+                delta = Math.max(delta, -openingDoubtBudget);
+                openingDoubtBudget += delta;
+            }
+            int after = clamp(before + delta);
             scored.add(new ScoredEvent(type, event.subjectKey(), event.progressKey(), base, factor, after - before,
                     before, after, null, null, false));
             before = after;

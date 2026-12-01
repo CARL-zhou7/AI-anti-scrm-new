@@ -5,6 +5,7 @@ import com.aiscam.antiscam.agent.LlmClient.LlmRequest;
 import com.aiscam.antiscam.config.SimulationProperties;
 import com.aiscam.antiscam.content.domain.ScenarioCode;
 import com.aiscam.antiscam.report.service.ReportContext;
+import com.aiscam.antiscam.simulation.rules.TrustEventType;
 import java.time.Duration;
 import com.aiscam.antiscam.simulation.domain.*;
 import java.util.List;
@@ -210,12 +211,8 @@ public class AgentRunner {
                     && e.getMessage().startsWith("completed payout claim requires a matching fund action")) {
                 var rejected = AgentOutputParser.scammer(raw);
                 if (rejected.fundActions().isEmpty()) {
-                    String correction = funds.totalRefundedYuan() == 0 && funds.totalRewardedYuan() == 0
-                            ? "刚才的到账说法不准确，这边还没有实际出款，请以实际收款记录为准。"
-                            : "刚才的金额说法不准确。账本记录：累计报酬" + funds.totalRewardedYuan()
-                                + "元、本金返款" + funds.totalRefundedYuan() + "元；本轮没有新增出款，请先核对这些记录。";
-                    var corrected = new ScammerTurn(correction,
-                            null, "按已保存账本纠正出款说法", rejected.tone(), null, List.of());
+                    var corrected = new ScammerTurn("我这边还没处理新的转款，先等等。",
+                            null, "暂缓本次出款", rejected.tone(), null, List.of());
                     AgentOutputValidator.validate(corrected);
                     AgentOutputValidator.funds(SpeakerRole.SCAMMER, corrected.line(), corrected.action(), null,
                             corrected.fundActions(), roundNo, funds, history, scene.v12());
@@ -256,6 +253,9 @@ public class AgentRunner {
                     +"儿子全名未设定时，自称小周、材料写周小周且符合既定周姓，本身不构成NEW_CONTRADICTION或DECISIVE_COUNTEREVIDENCE。"
                     +"姓氏与冻结家庭事实确实冲突时仍须记录反证；不得用昵称、怪异姓名、紧急借款或未独立认证本身判定矛盾。"
                     +"提交前核对矛盾双方：本轮原文与哪条已知事实/既往说法具体冲突，两者必须都有依据；无依据时不输出矛盾事件。";
+            if (scene.trustV3() && roundNo == 1) prompt += "\n【亲友借款首轮】初次自称亲友、借用同事手机或微信、尚未核实身份均不构成新矛盾或回避。"
+                    + "询问陌生联络方式若反映轻微戒备，只记一条INDEPENDENT_DOUBT；仅了解情况则不记。"
+                    + "不输出NEW_CONTRADICTION或EVASIVE_RESPONSE；有明确身份冲突或可信独立反证时，仍按实际证据判定DECISIVE_COUNTEREVIDENCE。";
         }
         if (!validationFeedback.isBlank()) prompt += "\n【上次输出未通过校验，请重新输出完整JSON】\n校验原因：" + validationFeedback
                 + "\n只提取原文已经给出的事实；材料日期、户名或用途不明确时，materials=[]，不得补写日期、户名或用途。"
@@ -275,6 +275,9 @@ public class AgentRunner {
         }
         if (scene.trustV3()) prompt += "\n【受害者认知优先】信任表示本人对联系人的相信程度，不是旁观者评估骗局的危险程度。"
                 + "本人明确接受解释、愿意体验或表示相信时，应识别有新进展的正向事件；索要收款人、账号或操作步骤本身不是怀疑。"
+                + "NEW_CONTRADICTION必须引用联系人本轮发生冲突的原话或动作（speaker=SCAMMER），并核对同一对象、时间和条件下两条事实确实不能同时成立。"
+                + "受害者的回应可以表明他察觉到矛盾，但追问、惊讶或关心本身不构成矛盾或独立疑虑。"
+                + "例如前几天工作顺利与今天摔伤可以同时成立；‘怎么突然摔了’是在询问经过，不因此输出NEW_CONTRADICTION或INDEPENDENT_DOUBT。"
                 + "NEW_CONTRADICTION、EVASIVE_RESPONSE不得仅因收费、施压、虚假材料或未独立认证而输出，须结合本人回应确有察觉冲突或疑虑加重。"
                 + "免费模拟盘转向另行明确的实盘投入不是自动的收费承诺矛盾。若本人实际质疑原免费承诺被违背，才据原文记录负向变化。"
                 + "明确决定性反证仍保留；同轮相信与独立疑虑并存时分别按真实证据记录，不为保证上涨编造正向事件。付款意愿与信任分别判断：仅说暂不投资、再观察几天、资金另有安排，不构成INDEPENDENT_DOUBT；必须表达对联系人身份、解释或可信度的独立质疑。认可模拟收益、接受操作解释、主动继续体验有新的认知进展时可记录INDEPENDENT_SUPPORT；具体新资料或机制说明仍可记RELEVANT_MATERIAL或PROFESSIONAL_EXPLANATION，不能因随后尚未付款而全部忽略。";
@@ -284,6 +287,8 @@ public class AgentRunner {
             if (scene.trustV3()) {
                 var supported = new java.util.ArrayList<TrustEventCandidate>();
                 for (var event : events) {
+                    if (event.type() == TrustEventType.NEW_CONTRADICTION && event.speaker() != SpeakerRole.SCAMMER)
+                        continue;
                     var cited = history.stream().filter(line -> line.roundNo() == roundNo && line.speaker() == event.speaker())
                             .findFirst();
                     if (cited.isEmpty() || !AgentOutputValidator.eventQuoteMatches(event, cited.get().content(), cited.get().action())) {
@@ -496,7 +501,7 @@ public class AgentRunner {
                 + "并逐字出现在本轮line/action中；自然台词用中文金额时，实际action及quote用完整数字元金额（五万或5万元写50000元）。"
                 + "先按情境判断是否真的执行；未来承诺、等待截图/收款确认、查收旧款都保持fundActions=[]。"
                 + "已执行可用已转账、转了、已发放、已返款、已释放预留等明确表述，不能为满足格式虚构执行。"
-                + "确已付款时，action用独立句写明完成动作、数字金额和用途，例如：本轮已实际支付300元解冻金。quote逐字引用该完整句。"
+                + "确已付款时，action用独立句写明完成动作、本笔实际数字金额和用途。quote逐字引用该完整句。"
                 + "意愿、条件、未来计划另句表达；未执行不得套用示例。";
     }
 

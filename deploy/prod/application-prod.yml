@@ -1,0 +1,21 @@
+server:
+  port: 18088
+  compression:
+    enabled: true
+    mime-types: application/json,application/javascript,text/html,text/css,image/svg+xml
+  tomcat:
+    max-swallow-size: -1
+
+app:
+  security:
+    # 通过 http://IP:18088 直接访问，没有 HTTPS，必须关闭 Secure Cookie，
+    # 否则浏览器不会保存登录 Cookie，表现为“登录后立刻又变未登录”。
+    session-cookie-secure: false
+
+logging:
+  file:
+    name: /home/test202611/anti-scam/logs/app.log
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 7

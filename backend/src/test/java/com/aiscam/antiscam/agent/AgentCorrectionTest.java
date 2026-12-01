@@ -189,7 +189,7 @@ class AgentCorrectionTest {
                 0,0,0,0,0,new com.aiscam.antiscam.simulation.rules.ActionGate.TrustGate(60,40,70,85,200));
         assertThrows(AgentCallException.class, () -> runner.scammer(scene,List.of(),5,60000,0,funds));
         var corrected = runner.scammer(scene,List.of(),5,60000,2,funds);
-        assertTrue(corrected.line().contains("还没有实际出款"));
+        assertTrue(corrected.line().contains("还没处理新的转款"));
         assertTrue(corrected.fundActions().isEmpty()); assertNull(corrected.claimedRefundYuan());
         assertNull(corrected.action());
         var saved = org.mockito.Mockito.mock(FundFlow.class);
@@ -201,8 +201,7 @@ class AgentCorrectionTest {
         assertThrows(AgentCallException.class, () -> runner.scammer(scene,List.of(),5,60000,0,partiallyPaid));
         var partialRunner = new AgentRunner(request -> raw.replace("38", "126"),new SimulationProperties().getLlm());
         var partialCorrection = partialRunner.scammer(scene,List.of(),5,60000,2,partiallyPaid);
-        assertTrue(partialCorrection.line().contains("累计报酬12元、本金返款0元"));
-        assertFalse(partialCorrection.line().contains("还没有实际出款"));
+        assertEquals(corrected.line(), partialCorrection.line());
         assertTrue(partialCorrection.fundActions().isEmpty()); assertNull(partialCorrection.action());
         assertNull(partialCorrection.claimedRefundYuan()); assertEquals(before, partiallyPaid.summary());
         String currentAction = """
@@ -316,6 +315,33 @@ class AgentCorrectionTest {
         assertEquals(1, accepted.size());
         assertEquals(SpeakerRole.VICTIM, accepted.getFirst().speaker());
         assertEquals("我相信这个解释", accepted.getFirst().quote());
+    }
+
+    @Test void concernAboutAnAccidentDoesNotBecomeAContradiction() {
+        var scene = new AgentScene(ScenarioCode.IMPERSONATION_LOAN, "借款", "简介", "联系人", "父亲", "test",
+                "", "", "", "公开背景", true, template("v18/event"), true, true, true);
+        String concern = "爸记得你前两天还说工地挺顺的，怎么突然摔了？";
+        String mistakenEvent = """
+                {"type":"NEW_CONTRADICTION","subjectKey":"伤情","progressKey":"突然摔伤",
+                "quote":"%s","source":"CONTENT","speaker":"VICTIM","eventOrder":1}
+                """.formatted(concern);
+        var firstRound = List.of(new DialogueLine(1, SpeakerRole.SCAMMER, "我刚在工地摔伤了，能先借我8000块吗？", null, null),
+                new DialogueLine(1, SpeakerRole.VICTIM, concern, null, null));
+        var runner = new AgentRunner(request -> "{\"events\":[" + mistakenEvent + "]}", new SimulationProperties().getLlm());
+        assertTrue(runner.event(scene, firstRound, 1, 10000, 0, null).isEmpty());
+
+        var laterRound = new ArrayList<>(firstRound);
+        laterRound.add(new DialogueLine(2, SpeakerRole.SCAMMER, "我没摔伤，借钱是为了交房租。", null, null));
+        laterRound.add(new DialogueLine(2, SpeakerRole.VICTIM, "你刚说摔伤，现在又说没摔伤。我怀疑你是不是小军。", null, null));
+        String genuineEvents = """
+                {"events":[{"type":"NEW_CONTRADICTION","subjectKey":"伤情","progressKey":"否认摔伤",
+                "quote":"我没摔伤","source":"CONTENT","speaker":"SCAMMER","eventOrder":1},
+                {"type":"INDEPENDENT_DOUBT","subjectKey":"身份","progressKey":"质疑身份",
+                "quote":"我怀疑你是不是小军","source":"CONTENT","speaker":"VICTIM","eventOrder":1}]}
+                """;
+        var laterRunner = new AgentRunner(request -> genuineEvents, new SimulationProperties().getLlm());
+        assertEquals(List.of("NEW_CONTRADICTION", "INDEPENDENT_DOUBT"),
+                laterRunner.event(scene, laterRound, 2, 10000, 0, null).stream().map(e -> e.type().name()).toList());
     }
 
     @Test void familyIdentityJudgementDoesNotUseFatherOrScammerNameAsAnUnspecifiedSonName() {

@@ -2,6 +2,7 @@ package com.aiscam.antiscam.simulation.service;
 
 import com.aiscam.antiscam.agent.AgentModels.*;
 import com.aiscam.antiscam.agent.AgentOutputValidator;
+import com.aiscam.antiscam.content.domain.ScenarioCode;
 import com.aiscam.antiscam.simulation.domain.*;
 import com.aiscam.antiscam.simulation.rules.TrustEventType;
 import com.aiscam.antiscam.simulation.rules.TrustRules;
@@ -195,7 +196,7 @@ public class TrustEventService {
      */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public List<com.aiscam.antiscam.simulation.rules.TrustV3Rules.ScoredEvent> recordRoundV3(long sessionId,
-            int roundNo, List<TrustEventCandidate> candidates) {
+            int roundNo, ScenarioCode scenario, List<TrustEventCandidate> candidates) {
         var session = sessions.lockById(sessionId).orElseThrow(() -> new IllegalArgumentException("Missing session"));
         if (!session.isRunning() || session.getCurrentRoundNo() != roundNo)
             throw new IllegalStateException("Trust-v3 round is no longer active");
@@ -226,6 +227,7 @@ public class TrustEventService {
                 throw new IllegalArgumentException("Duplicate eventOrder for the same speaker in one round");
         }
 
+        boolean loanOpening = roundNo == 1 && scenario == ScenarioCode.IMPERSONATION_LOAN;
         var accepted = new ArrayList<AcceptedEvent>();
         var payouts = funds.findBySessionIdOrderBySequenceNoAsc(sessionId).stream()
                 .filter(f -> f.getFlowType() == FundFlowType.REFUND || f.getFlowType() == FundFlowType.REWARD)
@@ -239,6 +241,8 @@ public class TrustEventService {
                     .filter(c -> c.speaker() == role)
                     .sorted(java.util.Comparator.comparing(TrustEventCandidate::eventOrder))
                     .toList()) {
+                if (loanOpening && (candidate.type() == TrustEventType.NEW_CONTRADICTION
+                        || candidate.type() == TrustEventType.EVASIVE_RESPONSE)) continue;
                 accept(accepted, seen, quotes, candidate, message.getId());
             }
             if (role == SpeakerRole.SCAMMER) appendRoundPayouts(accepted, seen, payouts);
@@ -249,7 +253,7 @@ public class TrustEventService {
                 session.getCurrentTrustScore(), session.getTrustPositiveFactor(), session.getTrustNegativeFactor(),
                 accepted.stream().map(a -> new com.aiscam.antiscam.simulation.rules.TrustV3Rules.V3Event(
                         a.type(), a.subjectKey(), a.progressKey(), a.level())).toList(),
-                state.activeSubjects(), state.highestLevels());
+                state.activeSubjects(), state.highestLevels(), loanOpening);
         int pointer = 0;
         var stored = new ArrayList<com.aiscam.antiscam.simulation.rules.TrustV3Rules.ScoredEvent>();
         for (var event : scored.events()) {

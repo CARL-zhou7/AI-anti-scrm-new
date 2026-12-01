@@ -99,7 +99,7 @@ class ImpersonationIdentityContextTest {
         },new SimulationProperties().getLlm());
         var funds=new FundsContext(ScenarioCode.IMPERSONATION_LOAN,3000,9000,0,0,0,List.of());
         runner.scammer(scene,List.of(),1,10000,0,funds);
-        var contact=new DialogueLine(1,SpeakerRole.SCAMMER,"我有件急事想跟你说",null,"PRIVATE-NOTE");
+        var contact=new DialogueLine(1,SpeakerRole.SCAMMER,"刚手机摔坏了，借您微信视频一下，我这边急用钱。",null,"PRIVATE-NOTE");
         runner.victim(scene,List.of(),contact,1,10000,false,0,funds);
         runner.narrator(scene,List.of(contact,new DialogueLine(1,SpeakerRole.VICTIM,"先说清楚是什么事",null,"内部")),
                 1,PriorFacts.none(),10000,0,funds,null,false,List.of());
@@ -116,6 +116,10 @@ class ImpersonationIdentityContextTest {
         assertTrue(prompts.get(AgentRole.VICTIM).contains("不能照搬这个称呼去称对方"));
         assertTrue(prompts.get(AgentRole.NARRATOR).contains("发言开头的称呼通常指向受话者"));
         assertTrue(prompts.get(AgentRole.NARRATOR).contains("不得自行推断真名、父子同姓或姓名不符"));
+        assertTrue(prompts.get(AgentRole.SCAMMER).contains("说清当前用什么发来消息"));
+        assertTrue(prompts.get(AgentRole.VICTIM).contains("你是用谁的手机给我发的？"));
+        assertTrue(prompts.get(AgentRole.VICTIM).contains("不编造对方刚换过手机、家里有座机"));
+        assertTrue(prompts.get(AgentRole.NARRATOR).contains("不替台词补全逻辑，也不称其自然可信"));
     }
     @Test void investmentContactCannotTurnTheVictimsAddressIntoHerOwnName() throws Exception {
         String frozen=snapshot(42,"男","投资群中认识的联系人").replace("IMPERSONATION_LOAN","FAKE_INVESTMENT");

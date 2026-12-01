@@ -11,6 +11,16 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 /** Payout statements must describe the right transaction, rather than merely contain a familiar amount. */
 class PayoutClaimValidationTest {
+    @Test void screenshotAndOldSameAmountRewardCannotProveTheCurrentRefund() {
+        var context = funds(List.of(flow(1, FundFlowType.REWARD, 38, null)));
+        String claim = "这是平台内部系统，38元已返到你预留的支付宝，快查收！";
+        String screenshot = "发送一张模拟支付宝到账通知截图，显示任务体验中心转入38元";
+        String denial = "没看到38元到账。支付宝账单里没有这笔入账，你那边能再确认下吗？";
+        assertThrows(AgentCallException.class, () -> validate(claim, screenshot, context));
+        assertEquals(denial, PayoutClaims.correctReceiptDenial(denial, claim, screenshot, context));
+        assertDoesNotThrow(() -> validate("此前的38元报酬已到账", screenshot, context));
+        assertDoesNotThrow(() -> validate("截图只是示意，尚未出款", screenshot, context));
+    }
     @Test void combinedPrincipalAndCommissionGetsActionableFeedbackAndSeparatePayoutsPass() {
         var context = funds(List.of(flow(1, FundFlowType.PAYMENT, 100, null)));
         String combined = "已实际转账130元";
