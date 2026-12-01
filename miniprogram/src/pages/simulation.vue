@@ -10,7 +10,7 @@ import RoundAnalysis from '../components/RoundAnalysis.vue'
 
 const state = ref(null), preview = ref(null), stage = ref('loading'), error = ref('')
 const settings = ref(''), busy = ref(false), muted = ref(false), tab = ref('dialogue')
-const orb = ref(''), orbText = ref(''), lastRound = ref(null), previous = ref(false)
+const orb = ref(''), orbText = ref(''), lastRound = ref(null)
 const playing = ref(null), revealedCount = ref(0), mouthOpen = ref(false), conflict = ref('')
 const scorePulseRound = ref(0)
 const draftAction = ref(''), orbClosing = ref(false), orbSnapping = ref(false)
@@ -22,7 +22,7 @@ const round = computed(() => state.value?.currentRound)
 const review = computed(() => state.value?.intervention)
 const draft = computed(() => review.value?.currentDraft)
 const priorRound = computed(() => ['SCAMMER_REVIEW', 'SCAMMER_GENERATING'].includes(round.value?.phase) && lastRound.value ? lastRound.value : round.value)
-const shownRound = computed(() => previous.value ? lastRound.value : priorRound.value)
+const shownRound = computed(() => priorRound.value)
 const lines = computed(() => shownRound.value?.messages.filter(item => item.presentationStatus !== 'PENDING') || [])
 const action = computed(() => stageAction(playing.value ? round.value?.messages || [] : lines.value, playing.value?.speaker))
 const actors = computed(() => cast.value ? [
@@ -34,6 +34,45 @@ let orbDrag = null, swipeStart = null
 let selection, requestId, session = '', timer, tickBusy = false, shown = false, disposed = false
 let openingMs = 0, phaseStarted = 0, analysisSince = 0, analysisRound = 0, receipt = null, audio = null
 let playbackVersion = 0, mouthTimer, subtitleTimer
+// #ifdef H5
+// 浏览器（尤其 iOS / 微信内置浏览器）禁止无用户手势的自动播放：
+// 在「开始演绎」的点击里先播放一段静音 WAV，解锁同一个 <audio> 元素，后续换 src 继续播放即可。
+const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=='
+let h5El = null
+let h5Handlers = []
+function h5Reset() {
+  if (!h5El) return
+  h5Handlers.forEach(([type, fn]) => h5El.removeEventListener(type, fn))
+  h5Handlers = []
+}
+function unlockH5Audio() {
+  if (!h5El) h5El = new Audio()
+  h5Reset()
+  h5El.volume = 0
+  h5El.src = SILENT_WAV
+  const pending = h5El.play()
+  if (pending && pending.catch) pending.catch(() => {})
+}
+function h5Audio() {
+  if (!h5El) h5El = new Audio()
+  h5Reset()
+  const listen = (type, fn) => { h5El.addEventListener(type, fn); h5Handlers.push([type, fn]) }
+  return {
+    get currentTime() { return h5El.currentTime || 0 },
+    set src(value) { h5El.src = value },
+    set volume(value) { h5El.volume = value },
+    play() { const pending = h5El.play(); if (pending && pending.catch) pending.catch(() => {}) },
+    stop() { try { h5El.pause(); h5El.currentTime = 0 } catch (e) { /* noop */ } },
+    destroy() { try { h5El.pause() } catch (e) { /* noop */ } },
+    onPlay(fn) { listen('play', fn) },
+    onPause(fn) { listen('pause', fn) },
+    onTimeUpdate(fn) { listen('timeupdate', fn) },
+    onEnded(fn) { listen('ended', fn) },
+    onError(fn) { listen('error', fn) }
+  }
+}
+// #endif
+
 let animatedRound = 0, scoreTimer, controlVersion = 0
 const POLL_MS = 900
 
@@ -41,8 +80,8 @@ function clearScorePulse() {
   clearTimeout(scoreTimer)
   scorePulseRound.value = 0
 }
-watch([tab, previous, settings, orb], ([selectedTab, reviewing, paused, sheet]) => {
-  if (selectedTab !== 'analysis' || reviewing || paused || sheet) clearScorePulse()
+watch([tab, settings, orb], ([selectedTab, paused, sheet]) => {
+  if (selectedTab !== 'analysis' || paused || sheet) clearScorePulse()
 })
 
 async function load() {
@@ -63,6 +102,9 @@ async function load() {
 }
 
 async function start() {
+  // #ifdef H5
+  unlockH5Audio()
+  // #endif
   await control(async () => {
     requestId ||= startId()
     try {
@@ -95,14 +137,13 @@ async function endConflict() {
 function accept(next, exited = false) {
   const prior = round.value
   if (prior && next.currentRoundNo > prior.roundNo && prior.analysis) lastRound.value = prior
-  if (next.currentRoundNo !== state.value?.currentRoundNo) previous.value = false
   if (next.currentRound?.phase === 'ANALYZING' || next.currentRound?.phase === 'ANALYSIS_PRESENTING') {
     if (prior?.roundNo !== next.currentRoundNo || prior?.phase === 'VICTIM_PRESENTING') tab.value = 'analysis'
   } else if (next.currentRound?.phase === 'SCAMMER_PRESENTING' && prior?.phase !== 'SCAMMER_PRESENTING') tab.value = 'dialogue'
   state.value = next
   if (next.status === 'RUNNING') {
     const current = next.currentRound
-    if (shown && !next.paused && !settings.value && !orb.value && !previous.value
+    if (shown && !next.paused && !settings.value && !orb.value
         && current?.phase === 'ANALYSIS_PRESENTING' && current.roundNo > animatedRound
         && !current.analysis?.presentedAt && current.analysis?.trustChange?.delta) {
       animatedRound = current.roundNo
@@ -158,7 +199,12 @@ async function play(next) {
     const path = await asset(line.audioUrl)
     if (disposed || playbackVersion !== version) return
     if (!path) { finishLine(next, 'AUDIO_LOAD_FAILED'); return }
+    // #ifdef H5
+    audio = h5Audio()
+    // #endif
+    // #ifndef H5
     audio = uni.createInnerAudioContext()
+    // #endif
     audio.volume = muted.value ? 0 : 1
     audio.onPlay(() => {
       if (playbackVersion !== version) return
@@ -359,7 +405,7 @@ function endSwipe(event) {
   const end = event.changedTouches[0]?.clientX
   if (end == null || swipeStart == null || Math.abs(end - swipeStart) < 55) return
   if (orb.value === 'preview' || orb.value === 'previous') orb.value = end < swipeStart ? 'previous' : 'preview'
-  else if (lastRound.value) { previous.value = end > swipeStart; tab.value = 'dialogue' }
+  else if (stage.value === 'live' && !settings.value) tab.value = end < swipeStart ? 'analysis' : 'dialogue'
   swipeStart = null
 }
 
@@ -485,7 +531,7 @@ onBeforeUnmount(dispose)
             </view>
           </template>
           <template v-else>
-            <view class="tabs"><text class="tab" :class="{ active: orb === 'preview' }" @tap="orb = 'preview'">下一轮台词</text><text class="tab" :class="{ active: orb === 'previous' }" @tap="orb = 'previous'">上一轮对白</text></view>
+            <view class="tabs"><text class="tab" :class="{ active: orb === 'preview' }" @tap="orb = 'preview'">下一轮台词</text><text class="tab" :class="{ active: orb === 'previous' }" @tap="orb = 'previous'">本轮对白</text></view>
             <template v-if="orb === 'preview' && draft">
               <text class="draft-label">第 {{ draft.roundNo }} 轮 · {{ cast.scammer.name }}</text>
               <view :key="draft.draftId" class="tile draft-line"><text>{{ draft.draftContent }}</text><text v-if="draft.draftAction" class="muted block">{{ draft.draftAction }}</text></view>
@@ -494,17 +540,16 @@ onBeforeUnmount(dispose)
             </template>
             <text v-else-if="orb === 'preview'" class="muted block">正在重新生成台词…</text>
             <Dialogue v-else-if="priorRound?.messages.length" :messages="priorRound.messages" :cast="cast" />
-            <text v-else class="muted">暂无上一轮对白</text>
+            <text v-else class="muted">暂无本轮对白</text>
             <button class="link" :disabled="busy" @tap="closeOrb()">收起魔法球</button>
           </template>
         </template>
         <template v-else>
           <view v-if="error"><text class="error">{{ error }}</text><button class="ghost" @tap="error = ''; tick()">重新加载</button></view>
-          <view v-if="stage === 'live'" class="tabs"><text class="tab" :class="{ active: tab === 'dialogue' }" @tap="tab = 'dialogue'">{{ previous ? '上一轮对白' : '本轮对白' }}</text><text class="tab" :class="{ active: tab === 'analysis' }" @tap="tab = 'analysis'">{{ previous ? '上一轮解说' : '本轮解说' }}</text></view>
+          <view v-if="stage === 'live'" class="tabs"><text class="tab" :class="{ active: tab === 'dialogue' }" @tap="tab = 'dialogue'">本轮对白</text><text class="tab" :class="{ active: tab === 'analysis' }" @tap="tab = 'analysis'">本轮解说</text></view>
           <template v-if="stage === 'live' && tab === 'dialogue'">
             <Dialogue v-if="lines.length" class="live-text" live :messages="lines" :cast="cast" :playing="playing?.id" :revealed-count="revealedCount" />
             <text v-else class="muted block waiting">正在准备对白…</text>
-            <button v-if="lastRound && priorRound?.roundNo !== lastRound.roundNo" class="link recall" @tap="previous = !previous">{{ previous ? '返回本轮' : '右滑回看 →' }}</button>
           </template>
           <template v-if="stage === 'live' && tab === 'analysis'">
             <RoundAnalysis v-if="shownRound?.analysis" class="live-text motion-fade" :analysis="shownRound.analysis" :round-no="shownRound.roundNo" :show-delta="scorePulseRound === shownRound.roundNo" />

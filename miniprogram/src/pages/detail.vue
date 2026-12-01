@@ -57,7 +57,7 @@ onLoad(query => { id = query.id || ''; initialRound = Number(query.round); void 
         <view class="row section-rule"><text>当时画像</text><view /></view>
         <view class="row">
           <view v-for="person in [view.configuration.scammer, view.configuration.victim]" :key="person.name" class="row tile grow profile">
-            <Portrait class="avatar" :person="person" />
+            <view class="avatar"><Portrait :person="person" /></view>
             <view><text class="bold block">{{ person.name }}</text><text class="muted small">{{ person.age }} 岁</text></view>
           </view>
         </view>

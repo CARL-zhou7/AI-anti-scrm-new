@@ -1,7 +1,7 @@
 {
   "pages": [
     { "path": "pages/auth", "style": { "navigationBarTitleText": "" } },
-    { "path": "pages/home", "style": { "navigationStyle": "custom", "navigationBarTitleText": "知诈" } },
+    { "path": "pages/home", "style": { "navigationStyle": "custom", "navigationBarTitleText": "知御" } },
     { "path": "pages/news", "style": { "navigationBarTitleText": "官方报道" } },
     { "path": "pages/casting", "style": { "navigationBarTitleText": "选择场景与人物" } },
     { "path": "pages/simulation", "style": { "navigationBarTitleText": "情景演绎", "disableSwipeBack": true } },

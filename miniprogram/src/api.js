@@ -1,5 +1,9 @@
 // The local default is the same Spring service targeted by the web proxy.
-export const base = (import.meta.env?.VITE_MINIPROGRAM_API_BASE?.trim() || 'http://127.0.0.1:8100/anti.scam/v1').replace(/\/+$/, '')
+let isH5 = false
+// #ifdef H5
+isH5 = typeof window !== 'undefined'
+// #endif
+export const base = isH5 ? '/anti.scam/v1' : (import.meta.env?.VITE_MINIPROGRAM_API_BASE?.trim() || 'http://127.0.0.1:8100/anti.scam/v1').replace(/\/+$/, '')
 const sessionKey = 'zhizha-session:' + base
 let cookie
 let csrf
@@ -24,6 +28,8 @@ function sessionCookie(response) {
 }
 
 function headers() {
+  // H5 由浏览器自己管理 Cookie，手动设置 Cookie 头会被浏览器拦截。
+  if (isH5) return {}
   if (cookie === undefined) {
     cookie = uni.getStorageSync(sessionKey) || ''
     signedIn = Boolean(cookie)
@@ -92,9 +98,9 @@ export async function login(data) {
   csrf = undefined
   if (account.role !== 'USER') {
     clearSession()
-    throw new Error('请使用普通用户账号登录知诈')
+    throw new Error('请使用普通用户账号登录知御')
   }
-  if (!cookie) throw new Error('未收到登录会话，请检查小程序网络配置')
+  if (!cookie && !isH5) throw new Error('未收到登录会话，请检查小程序网络配置')
   signedIn = true
   uni.setStorageSync(sessionKey, cookie)
   return account
@@ -109,6 +115,8 @@ const assets = new Map()
 export function asset(path) {
   if (!path) return Promise.resolve('')
   if (!path.startsWith('/anti.scam/v1/')) return Promise.reject(new Error('素材地址无效'))
+  // H5 与后端同源，image 组件可以直接加载该地址（浏览器自动带 Cookie）。
+  if (isH5) return Promise.resolve(path)
   if (!assets.has(path)) {
     const load = uni.downloadFile({ url: base + path.slice('/anti.scam/v1'.length), header: headers(), timeout: 10000 })
       .then(result => {

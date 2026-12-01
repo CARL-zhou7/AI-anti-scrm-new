@@ -8,7 +8,10 @@ import Portrait from '../components/Portrait.vue'
 
 const homeInfo = ref(null), scenarios = ref([]), news = ref([])
 const error = ref(''), newsError = ref(''), busy = ref(false)
-const menu = uni.getMenuButtonBoundingClientRect()
+const menu = (() => {
+  // getMenuButtonBoundingClientRect 是微信专有 API，H5 下不存在，用默认值兜底。
+  try { return uni.getMenuButtonBoundingClientRect() } catch { return { top: 0, height: 32, left: 0 } }
+})()
 const { windowWidth, statusBarHeight } = uni.getWindowInfo()
 const headerTop = Math.max(menu.top || 0, (statusBarHeight || 0) + 6)
 const chrome = {
@@ -50,7 +53,7 @@ onShow(load)
 <template>
   <view class="home-cover" :style="{ paddingTop: headerTop + 'px' }">
     <view class="row between home-chrome" :style="chrome">
-      <view class="row brand"><image src="/static/shield-outline.svg" mode="aspectFit" /><text>知诈</text></view>
+      <view class="row brand"><image class="brand-logo" src="/static/logo.png" mode="aspectFit" /><text>知御</text></view>
       <button class="settings" aria-label="账号设置" @tap="settings">⚙</button>
     </view>
     <text class="cover-title">一句话，骗局走到哪一步</text>
@@ -87,6 +90,7 @@ onShow(load)
 .home-chrome { margin-left: 28rpx; }
 .brand { gap: 9rpx; font-size: 33rpx; font-weight: 750; }
 .brand image { width: 34rpx; height: 34rpx; }
+.brand-logo { border-radius: 9rpx; }
 .cover-title { display: block; padding: 16rpx 28rpx 20rpx; font-size: 35rpx; line-height: 1.35; font-weight: 750; }
 .settings { background: transparent; padding: 0 8rpx; font-size: 36rpx; }
 .featured { display: flex; gap: 3rpx; }

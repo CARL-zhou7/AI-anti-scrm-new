@@ -1,4 +1,4 @@
-# 知诈微信小程序
+# 知御微信小程序
 
 在 HBuilderX 中导入 `miniprogram`，在此目录运行 `npm ci`，再选择「运行 → 运行到小程序模拟器 → 微信开发者工具」。也可用 `npm run dev:mp-weixin` 编译，并在微信开发者工具中导入 `dist/dev/mp-weixin`。
 

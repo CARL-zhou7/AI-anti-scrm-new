@@ -71,7 +71,7 @@ onBackPress(() => {
 <template>
   <view v-if="detail">
     <view class="hero detail-hero">
-      <Portrait class="hero-art" :person="detail.item" />
+      <view class="hero-art"><Portrait :person="detail.item" /></view>
       <view class="hero-copy"><text class="title">{{ detail.item.name }}</text><text class="block">{{ detail.item.age }}岁 · {{ detail.item.gender }}</text></view>
     </view>
     <view class="surface overlap">
@@ -112,7 +112,7 @@ onBackPress(() => {
         <text v-if="!group.items.length" class="muted">暂无可选画像</text>
         <view class="profiles" :class="group.key">
           <view v-for="item in group.items" :key="item.id" class="profile" :class="{ picked: group.selected === item.id }" hover-class="tap-press" :hover-start-time="0" @tap="selectProfile(group, item.id)">
-            <Portrait class="photo" :person="item" />
+            <view class="photo"><Portrait :person="item" /></view>
             <text class="block bold center profile-name">{{ item.name }}</text>
             <text v-if="group.key === 'victim' && isRecommendedVictim(scene?.code, item.age)" class="recommended">推荐</text>
             <text v-if="group.selected === item.id" class="indicator pick-mark">✓</text>
