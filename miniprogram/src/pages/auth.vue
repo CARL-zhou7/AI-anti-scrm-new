@@ -15,7 +15,7 @@ const drill = ref([
   ['手机号', '示例：000 0000 0000'],
   ['地区位置', '示例：青禾市'],
   ['身份证号', '示例：TEST00000000000000'],
-  ['密码', '示例：Demo123456']
+  ['密码', '仅填写虚构示例']
 ].map(([label, example]) => ({ label, example, value: '' })))
 
 function clearDrill() {
