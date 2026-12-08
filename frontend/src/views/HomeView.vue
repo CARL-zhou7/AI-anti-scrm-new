@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { homeApi } from '../api/home'
 import type { HomePayload, NewsPayload } from '../api/types'
 import NewsSection from '../components/NewsSection.vue'
+import MembershipIndicator from '../components/MembershipIndicator.vue'
 
 const home = ref<HomePayload | null>(null), busy = ref(false), error = ref('')
 const news = ref<NewsPayload>([])
@@ -45,7 +46,7 @@ onUnmounted(() => {
       <section class="home-hero">
         <div class="hero-inner">
           <div class="hero-copy">
-            <span class="eyebrow">{{ home.title }}</span>
+            <span class="eyebrow">{{ home.title }} · <MembershipIndicator /></span>
             <h1>一句话，<span>骗局走到哪一步</span></h1>
             <p data-testid="home-introduction">{{ home.introduction }}</p>
             <div class="hero-actions">

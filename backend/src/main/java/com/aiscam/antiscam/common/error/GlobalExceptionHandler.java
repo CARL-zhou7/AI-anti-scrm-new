@@ -52,7 +52,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<?> tooLarge() { return api(ApiException.fileTooLarge()); }
 
     @ExceptionHandler({MissingServletRequestPartException.class, MultipartException.class})
-    public ResponseEntity<?> multipart() { return api(ApiException.field("file", "VALUE_INVALID", "请上传一个有效头像文件")); }
+    public ResponseEntity<?> multipart() { return api(ApiException.field("file", "VALUE_INVALID", "请上传一个有效文件")); }
 
     @ExceptionHandler(org.springframework.dao.PessimisticLockingFailureException.class)
     public ResponseEntity<?> lockFailure() {

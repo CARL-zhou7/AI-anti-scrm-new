@@ -2,6 +2,7 @@
   <nav class="admin-nav" aria-label="后台导航">
     <div class="admin-nav-inner">
       <RouterLink to="/admin" exact-active-class="admin-current">工作台</RouterLink>
+      <RouterLink to="/admin/users" exact-active-class="admin-current">志愿者资格</RouterLink>
       <RouterLink to="/admin/scenarios" exact-active-class="admin-current">场景管理</RouterLink>
       <RouterLink to="/admin/scammers" exact-active-class="admin-current">骗子画像</RouterLink>
       <RouterLink to="/admin/victims" exact-active-class="admin-current">受害者画像</RouterLink>

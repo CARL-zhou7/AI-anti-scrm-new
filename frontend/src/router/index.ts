@@ -7,10 +7,15 @@ import RegistrationPracticeView from '../views/RegistrationPracticeView.vue'
 import HomeView from '../views/HomeView.vue'
 import HistoryView from '../views/HistoryView.vue'
 import HistoryDetailView from '../views/HistoryDetailView.vue'
+import MyCasesView from '../views/MyCasesView.vue'
+import SubmitCaseView from '../views/SubmitCaseView.vue'
+import CaseDetailView from '../views/CaseDetailView.vue'
+import ReviseCaseView from '../views/ReviseCaseView.vue'
 import ConfigurationView from '../views/ConfigurationView.vue'
 import SimulationView from '../views/SimulationView.vue'
 import ReportView from '../views/ReportView.vue'
 import AdminHomeView from '../views/AdminHomeView.vue'
+import AdminUsersView from '../views/AdminUsersView.vue'
 import AdminScenariosView from '../views/AdminScenariosView.vue'
 import AdminScammersView from '../views/AdminScammersView.vue'
 import AdminTrustPolicyView from '../views/AdminTrustPolicyView.vue'
@@ -33,7 +38,12 @@ const router = createRouter({
     { path: '/simulations/:id/report', component: ReportView, meta: { title: '分析复盘', role: 'USER', depth: 2 } },
     { path: '/history', component: HistoryView, meta: { title: '个人历史', role: 'USER' } },
     { path: '/history/:id', component: HistoryDetailView, meta: { title: '历史详情', role: 'USER', depth: 1 } },
+    { path: '/cases', component: MyCasesView, meta: { title: '我的投稿', role: 'USER' } },
+    { path: '/cases/new', component: SubmitCaseView, meta: { title: '提交真实案例', role: 'USER', depth: 1 } },
+    { path: '/cases/:id', component: CaseDetailView, meta: { title: '投稿详情', role: 'USER', depth: 1 } },
+    { path: '/cases/:id/revise', component: ReviseCaseView, meta: { title: '修订案例', role: 'USER', depth: 2 } },
     { path: '/admin', component: AdminHomeView, meta: { title: '管理后台', role: 'ADMIN' } },
+    { path: '/admin/users', component: AdminUsersView, meta: { title: '志愿者资格', role: 'ADMIN' } },
     { path: '/admin/scenarios', component: AdminScenariosView, meta: { title: '场景管理', role: 'ADMIN' } },
     { path: '/admin/scammers', component: AdminScammersView, meta: { title: '骗子画像管理', role: 'ADMIN' } },
     { path: '/admin/trust-policy', component: AdminTrustPolicyView, meta: { title: '信任分机制', role: 'ADMIN' } },

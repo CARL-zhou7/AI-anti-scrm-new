@@ -55,7 +55,9 @@ public class SecurityConfig {
                                 new org.springframework.security.authorization.AuthorizationDecision(
                                         authentication.get().getAuthorities().stream()
                                                 .noneMatch(role -> role.getAuthority().equals("ROLE_ADMIN"))))
-                        .requestMatchers("/anti.scam/v1/home", "/anti.scam/v1/news").hasRole("USER")
+                        .requestMatchers("/anti.scam/v1/home", "/anti.scam/v1/news", "/anti.scam/v1/me/membership").hasRole("USER")
+                        .requestMatchers("/anti.scam/v1/cases", "/anti.scam/v1/cases/**", "/anti.scam/v1/voice-transcripts",
+                                "/anti.scam/v1/voice-transcripts/**", "/anti.scam/v1/me/activity").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/scenarios",
                                 "/anti.scam/v1/scammer-profiles/**", "/anti.scam/v1/victim-profiles/**",
                                 "/anti.scam/v1/avatars/**").hasAnyRole("USER", "ADMIN")

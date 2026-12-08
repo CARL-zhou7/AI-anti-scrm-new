@@ -54,7 +54,7 @@ class V13MigrationUpgradeIT {
             String report = query(c, "SELECT content_json FROM simulation_report WHERE session_id=101");
             var upgraded = Flyway.configure().dataSource(mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword()).load();
             upgraded.migrate();
-            assertEquals("41", upgraded.info().current().getVersion().getVersion());
+            assertEquals("64", upgraded.info().current().getVersion().getVersion());
             assertEquals(snapshots, query(c, "SELECT CONCAT(victim_snapshot,runtime_snapshot) FROM simulation_session WHERE id=101"));
             assertEquals(report, query(c, "SELECT content_json FROM simulation_report WHERE session_id=101"));
             assertEquals("2,100,0,100,0,100", query(c, """
