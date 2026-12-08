@@ -3,8 +3,9 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:}
   servlet:
     multipart:
-      max-file-size: 5MB
-      max-request-size: 6MB
+      # 10 MiB private voice drafts; the avatar controller still enforces its own 5 MiB limit.
+      max-file-size: 10MB
+      max-request-size: 12MB
   config:
     import:
       - optional:file:./.env[.properties]
@@ -51,8 +52,27 @@ server:
 app:
   content:
     avatar-store: ${AVATAR_STORE:var}
+    voice-store: ${VOICE_STORE:var/voice}
     startup-check:
       enabled: true
+  v4:
+    case-check:
+      worker-enabled: true
+      poll-ms: 2000
+      initial-delay-ms: 3000
+      batch: 10
+      retry-backoff-seconds: 15
+    transcription:
+      worker-enabled: true
+      poll-ms: 3000
+      initial-delay-ms: 4000
+      batch: 5
+      retry-backoff-seconds: 30
+      # Bailian Qwen-Audio ASR. Reuse the existing Beijing workspace/key unless ASR-specific values are set.
+      qwen-base-url: ${QWEN_ASR_BASE_URL:${QWEN_TTS_BASE_URL:}}
+      qwen-api-key: ${QWEN_ASR_API_KEY:${QWEN_API_KEY:}}
+      qwen-model: ${QWEN_ASR_MODEL:qwen-audio-3.1-asr-flash}
+      qwen-timeout-seconds: ${QWEN_ASR_TIMEOUT_SECONDS:60}
   security:
     session-cookie-secure: true
   admin:

@@ -4,10 +4,20 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
 /** Validates Layer III frames and strips per-file metadata before joining sentence audio. */
-final class Mp3Frames {
+public final class Mp3Frames {
     private static final int[] MPEG1_KBPS = {0,32,40,48,56,64,80,96,112,128,160,192,224,256,320};
     private static final int[] MPEG2_KBPS = {0,8,16,24,32,40,48,56,64,80,96,112,128,144,160};
     private Mp3Frames() {}
+
+    /** Returns the decoded playing time; invalid or non-MPEG Layer III bytes are rejected. */
+    public static long durationMillis(byte[] bytes) {
+        try {
+            Part part = read(bytes);
+            return Math.round(part.samples() * 1000.0 / part.sampleRate());
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Invalid MP3 audio", ex);
+        }
+    }
     record Part(byte[] frames, long samples, int sampleRate, int channels) {}
     static Part read(byte[] bytes) {
         int at=0, rate=0, channels=0;long samples=0;
