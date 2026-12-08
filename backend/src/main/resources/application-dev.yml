@@ -8,3 +8,10 @@ app:
       provider: ${LLM_PROVIDER:scripted}
     tts:
       provider: ${TTS_PROVIDER:silent}
+  home:
+    news:
+      # The overseas sources are often unreachable from local mainland networks. Keep them off by default
+      # so local runs do not log connection warnings, and use the mainland news feeds instead.
+      remote-enabled: ${HOME_NEWS_REMOTE_ENABLED:true}
+      legacy-sources-enabled: ${HOME_NEWS_LEGACY_SOURCES_ENABLED:false}
+      domestic-sources-enabled: ${HOME_NEWS_DOMESTIC_SOURCES_ENABLED:true}

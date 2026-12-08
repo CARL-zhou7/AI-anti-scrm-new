@@ -12,6 +12,54 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class HomeNewsFeedTest {
     @Test
+    void skipsRemoteFetchesWhenTheHomeNewsRefreshIsDisabled() {
+        var fetched = new AtomicBoolean();
+        var feed = new HomeNewsFeed(Clock.fixed(Instant.parse("2026-11-30T16:30:00Z"), ZoneOffset.UTC), url -> {
+            fetched.set(true);
+            return "";
+        }, false);
+
+        feed.refresh();
+
+        assertEquals(false, fetched.get());
+        assertEquals(List.of(), feed.topNews());
+    }
+
+    @Test
+    void usesMainlandNewsFeedsWhenTheOverseasSourcesAreDisabled() {
+        var feed = new HomeNewsFeed(Clock.fixed(Instant.parse("2026-12-08T10:00:00Z"), ZoneOffset.UTC), url -> {
+            return switch (url.getHost()) {
+                case "www.chinanews.com.cn" -> """
+                        <rss><channel>
+                          <item>
+                            <title>买入45根内存条价值76万元 “爽快买家”背后暗藏诈骗链条</title>
+                            <link>https://www.chinanews.com.cn/sh/2026/12-08/10744931.shtml</link>
+                            <pubDate>Tue, 8 Dec 2026 16:28:56 +0800</pubDate>
+                          </item>
+                          <item>
+                            <title>普通社会新闻一则</title>
+                            <link>https://www.chinanews.com.cn/sh/2026/12-08/10744932.shtml</link>
+                            <pubDate>Tue, 8 Dec 2026 16:00:00 +0800</pubDate>
+                          </item>
+                        </channel></rss>
+                        """;
+                case "www.jcrb.com" -> """
+                        <a href="./livenews/2026/202612/t20261208_1070399.html" target="_blank">诈骗团伙按剧本“速攻” 七日织就网恋骗局</a>
+                        """;
+                default -> throw new AssertionError("unexpected request: " + url);
+            };
+        }, true, false, true);
+
+        feed.refresh();
+
+        assertEquals(2, feed.topNews().size());
+        assertEquals(java.util.Set.of("正义网", "中国新闻网"),
+                feed.topNews().stream().map(NewsItem::source).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(true, feed.topNews().stream().anyMatch(item ->
+                item.url().equals("https://www.jcrb.com/livenews/2026/202612/t20261208_1070399.html")));
+    }
+
+    @Test
     void ranksRecentOpenArticlesAcrossSourcesAndRetainsTheLastSuccessfulResultsOnFailure() {
         var policeViews = new AtomicInteger(1400);
         var failUdn = new AtomicBoolean();
