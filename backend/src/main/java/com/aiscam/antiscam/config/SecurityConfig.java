@@ -51,6 +51,9 @@ public class SecurityConfig {
                         .requestMatchers(req -> req.getRequestURI().contains("..")
                                 || req.getRequestURI().contains("\\") || req.getRequestURI().indexOf('\0') >= 0).denyAll()
                         .requestMatchers("/anti.scam/v1/auth/csrf", "/anti.scam/v1/auth/login").permitAll()
+                        // V4: the anonymous share link is the only public media entry; the controller validates the token.
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/anti.scam/v1/shared-videos/**").permitAll()
                         .requestMatchers("/anti.scam/v1/auth/register").access((authentication, request) ->
                                 new org.springframework.security.authorization.AuthorizationDecision(
                                         authentication.get().getAuthorities().stream()
@@ -72,6 +75,8 @@ public class SecurityConfig {
                                 "/anti.scam/v1/simulations/*/intervention/**").hasAnyRole("USER", "ADMIN")
                         // V1.4: an administrator runs their own ADMIN_TEST session; the service checks ownership.
                         .requestMatchers("/anti.scam/v1/simulations/**").hasAnyRole("USER", "ADMIN")
+                        // V4: private video endpoints; the service checks ownership and hides other accounts' rows.
+                        .requestMatchers("/anti.scam/v1/videos/**").hasAnyRole("USER", "ADMIN")
                         .requestMatchers("/anti.scam/v1/history/**", "/anti.scam/v1/timing/**").hasRole("USER")
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e

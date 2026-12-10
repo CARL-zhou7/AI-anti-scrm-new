@@ -94,10 +94,18 @@ public final class SimulationViews {
     public record Ending(String code, String displayText, String reason) {}
 
     public record ReportView(String sessionId, String simulationStatus, ReportSummary report, String unavailableReason,
-            Outcome outcome, com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> riskSeries, Integer contentSchemaVersion, Ending ending) {
+            Outcome outcome, com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> riskSeries, Integer contentSchemaVersion, Ending ending,
+            // V4: the reporting page discovers the session's single video through the report projection. This is
+            // the page integration point; generation/storage/sharing stay in the video module.
+            com.aiscam.antiscam.video.web.VideoViews.Video video) {
         public ReportView(String sessionId, String status, ReportSummary report, String unavailable, Outcome outcome,
                 com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> risks, Integer version) {
-            this(sessionId,status,report,unavailable,outcome,content,risks,version,null);
+            this(sessionId,status,report,unavailable,outcome,content,risks,version,null,null);
+        }
+        public ReportView(String sessionId, String status, ReportSummary report, String unavailable, Outcome outcome,
+                com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> risks, Integer version,
+                Ending ending) {
+            this(sessionId,status,report,unavailable,outcome,content,risks,version,ending,null);
         }
     }
 

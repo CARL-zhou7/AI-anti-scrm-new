@@ -1,14 +1,17 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import HistoryView from '../views/HistoryView.vue'
 import HistoryDetailView from '../views/HistoryDetailView.vue'
 import RiskChart from '../components/report/RiskChart.vue'
 import { historyApi } from '../api/history'
+import { videoApi } from '../api/video'
 import { ApiError } from '../api/http'
 import type { HistoryDetail, HistoryItem, ReportSummary } from '../api/types'
 
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => ({ params: { id: '1' } }) }))
 const global = { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
+beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.restoreAllMocks())
 
 it('shows only the frozen selected scenario in historical victim details', async () => {
@@ -105,6 +108,26 @@ it('hides the per-round score line for V1.4 history but keeps the full analysis 
   old.unmount()
 })
 
+it('shows the existing final cut in history detail and never generates on entry', async () => {
+  const data = detail()
+  data.video = { videoId: '9', sessionId: '1', kind: 'FULL', renderStatus: 'SUCCEEDED', shareCheck: 'PASSED', label: 'AI 模拟', mediaUrl: '/anti.scam/v1/videos/9/media' }
+  vi.spyOn(historyApi, 'detail').mockResolvedValue(data)
+  const generate = vi.spyOn(videoApi, 'generate')
+  const view = mount(HistoryDetailView, { global }); await flushPromises()
+  expect(view.find('[data-testid=video-card]').exists()).toBe(true)
+  expect(view.find('[data-testid=video-player]').attributes('src')).toBe('/anti.scam/v1/videos/9/media')
+  expect(generate).not.toHaveBeenCalled()
+  view.unmount()
+
+  const interrupted = detail()
+  interrupted.status = 'INTERRUPTED'
+  interrupted.report = null
+  vi.spyOn(historyApi, 'detail').mockResolvedValue(interrupted)
+  const ended = mount(HistoryDetailView, { global }); await flushPromises()
+  expect(ended.find('[data-testid=video-card]').exists()).toBe(false)
+  ended.unmount()
+})
+
 it('lists snapshots in Shanghai time, paginates with deduplication and stops at the last page', async () => {
   const api = vi.spyOn(historyApi, 'list').mockResolvedValueOnce({ items: [item()], nextCursor: 'c1', hasMore: true })
     .mockResolvedValueOnce({ items: [item(), item('2')], nextCursor: null, hasMore: false })
@@ -149,8 +172,12 @@ it('renders frozen profiles, separate action text, a half round and only stored 
   expect(incomplete.find('[data-testid=history-round-analysis]').exists()).toBe(false)
   expect(view.findComponent(RiskChart).props('points')).toEqual([{ roundNo: 1, score: 25 }, { roundNo: 3, score: 75 }])
   expect(view.get('[data-testid=history-report-link]').attributes('href')).toBe('/simulations/1/report')
+  // A finished rehearsal now owns a video entry (generate-only until a final cut exists), but no playback/download yet.
+  expect(view.find('[data-testid=video-card]').exists()).toBe(true)
+  expect(view.find('[data-testid=video-generate]').exists()).toBe(true)
   expect(view.find('audio, video').exists()).toBe(false)
-  for (const word of ['删除', '导出', '分享', '下载', '继续演绎']) expect(view.text()).not.toContain(word)
+  expect(view.find('[data-testid=video-download]').exists()).toBe(false)
+  for (const word of ['删除', '导出', '继续演绎']) expect(view.text()).not.toContain(word)
   expect(api).toHaveBeenCalledOnce()
   view.unmount()
 })

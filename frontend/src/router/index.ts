@@ -14,6 +14,7 @@ import ReviseCaseView from '../views/ReviseCaseView.vue'
 import ConfigurationView from '../views/ConfigurationView.vue'
 import SimulationView from '../views/SimulationView.vue'
 import ReportView from '../views/ReportView.vue'
+import ShareView from '../views/ShareView.vue'
 import AdminHomeView from '../views/AdminHomeView.vue'
 import AdminUsersView from '../views/AdminUsersView.vue'
 import AdminScenariosView from '../views/AdminScenariosView.vue'
@@ -29,6 +30,8 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/home' },
     { path: '/login', component: LoginView, meta: { title: '登录', public: true } },
+    // V4: the only anonymous page that can play a shared teaching video; no account data is read.
+    { path: '/share/:token', component: ShareView, meta: { title: 'AI 模拟演绎视频', public: true } },
     { path: '/register', component: RegisterView, meta: { title: '注册', public: true, depth: 1 } },
     { path: '/register/practice', component: RegistrationPracticeView, meta: { title: '注册学习账号', public: true, depth: 1 } },
     { path: '/register/practice/result', component: RegistrationPracticeView, props: { revealed: true }, meta: { title: '反诈练习结果', public: true, depth: 2 } },

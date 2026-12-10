@@ -8,9 +8,17 @@ import { formatShanghai } from '../utils/time'
 import HistoryConfiguration from '../components/history/HistoryConfiguration.vue'
 import HistoryRounds from '../components/history/HistoryRounds.vue'
 import RiskChart from '../components/report/RiskChart.vue'
+import VideoPanel from '../components/report/VideoPanel.vue'
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute(), detail = ref<HistoryDetail | null>(null), loading = ref(true), error = ref('')
+const auth = useAuthStore()
 const profileDetails = ref<HTMLElement | null>(null)
+const accountId = computed(() => auth.account?.id ?? '')
+// The history page reuses the same VideoPanel and read-only video projection as the summary page: entering it never
+// starts a generation, it only displays whatever already exists for this account's session.
+const video = computed(() => detail.value?.video ?? null)
+const videoEligible = computed(() => detail.value?.status === 'FINISHED' && auth.account?.role !== 'ADMIN')
 const statuses = { RUNNING: '进行中', FINISHED: '已结束', INTERRUPTED: '已中断' }
 const riskPoints = computed(() => detail.value?.rounds.flatMap(r => r.analysis ? [{ roundNo: r.roundNo, score: r.analysis.riskScore }] : []) ?? [])
 const purposes: Record<FundFlow['purpose'], string> = { INITIAL_PAYMENT: '首笔付款', ADDITIONAL_PAYMENT: '追加付款', INVESTMENT_PAYMENT: '投资款', EXTRA_FEE_PAYMENT: '额外费用', LOAN_TRANSFER: '借款转账', OTHER_PAYMENT: '其他付款', REFUND: '实际返款', REWARD: '独立报酬', RESERVE_RELEASE: '预留释放' }
@@ -27,6 +35,10 @@ async function load() {
   } finally { if (current === version) loading.value = false }
 }
 watch(() => route.params.id, () => { void load() }, { immediate: true })
+// A different account must never keep showing the previous account's detail or video; reload for the new session.
+watch(accountId, (next, previous) => {
+  if (next && previous && next !== previous) { detail.value = null; void load() }
+})
 onUnmounted(() => { version++ })
 
 function showProfileDetails() {
@@ -43,6 +55,8 @@ function showProfileDetails() {
     <template v-else-if="detail">
       <header class="configuration-section"><span class="eyebrow">历史记录 · {{ detail.status === 'INTERRUPTED' && detail.report ? '正常结束' : statuses[detail.status] }}</span><h1>{{ detail.configuration.scenario.name }}</h1><p>开始时间：{{ formatShanghai(detail.startedAt) }}（北京时间）</p><p v-if="detail.endedAt">结束时间：{{ formatShanghai(detail.endedAt) }}</p></header>
       <p v-if="detail.status === 'INTERRUPTED' && detail.report">{{ detail.interruption?.message }}；未形成受骗或识破结论。</p>
+      <VideoPanel v-if="detail.status === 'FINISHED'" :video="video" :session-id="detail.sessionId"
+        :eligible="videoEligible" :account-id="accountId" />
       <div class="history-detail-grid">
         <aside class="configuration-section history-overview" aria-labelledby="history-overview-heading" data-testid="history-profile-summary">
           <h2 id="history-overview-heading">当时画像</h2>

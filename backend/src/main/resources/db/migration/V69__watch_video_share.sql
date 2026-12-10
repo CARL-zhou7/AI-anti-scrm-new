@@ -1,0 +1,58 @@
+-- V4 module 02: WATCH video generation, private storage and sanitized sharing.
+-- Forward-only migration. Community-review work is not merged here; current maximum before this file is V64.
+
+CREATE TABLE teaching_video (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_id BIGINT UNSIGNED NOT NULL,
+  owner_id BIGINT UNSIGNED NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  rendered_revision INT UNSIGNED NOT NULL,
+  render_status VARCHAR(16) NOT NULL,
+  snapshot_ref VARCHAR(255) NOT NULL,
+  snapshot_hash BINARY(32) NOT NULL,
+  object_ref VARCHAR(255),
+  subtitle_ref VARCHAR(255),
+  cover_ref VARCHAR(255),
+  share_check VARCHAR(16) NOT NULL,
+  share_checked_revision INT UNSIGNED,
+  label VARCHAR(64) NOT NULL,
+  failure_reason VARCHAR(64),
+  row_version INT UNSIGNED NOT NULL DEFAULT 0,
+  deleted_at DATETIME(3),
+  purge_at DATETIME(3),
+  deletion_batch VARCHAR(64),
+  delete_origin VARCHAR(16),
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_teaching_video_session (session_id),
+  KEY ix_teaching_video_owner (owner_id, deleted_at, purge_at),
+  KEY ix_teaching_video_purge (purge_at, id),
+  FOREIGN KEY (session_id) REFERENCES simulation_session(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  FOREIGN KEY (owner_id) REFERENCES sys_user(id),
+  CHECK (kind IN ('FULL', 'PARTIAL')),
+  CHECK (render_status IN ('QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED')),
+  CHECK (share_check IN ('PENDING', 'PASSED', 'REJECTED')),
+  CHECK (rendered_revision >= 1),
+  CHECK (delete_origin IS NULL OR delete_origin IN ('SELF', 'PARENT'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE video_share (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  video_id BIGINT UNSIGNED NOT NULL,
+  token_hash BINARY(32) NOT NULL,
+  token_nonce BINARY(16) NOT NULL,
+  video_revision INT UNSIGNED NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  share_check VARCHAR(16) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  activated_at DATETIME(3),
+  revoked_at DATETIME(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_video_share_token (token_hash),
+  KEY ix_video_share_video (video_id, status),
+  FOREIGN KEY (video_id) REFERENCES teaching_video(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CHECK (status IN ('PENDING', 'ACTIVE', 'REVOKED', 'REJECTED')),
+  CHECK (share_check IN ('PENDING', 'PASSED', 'REJECTED')),
+  CHECK (video_revision >= 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;

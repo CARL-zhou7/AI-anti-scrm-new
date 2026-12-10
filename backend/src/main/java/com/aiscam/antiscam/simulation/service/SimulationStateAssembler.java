@@ -24,18 +24,27 @@ public class SimulationStateAssembler {
     private final TempAudioStore audio;
     private final SimulationTrustEventRepository trustEvents;
     private final InterventionStateAssembler interventions;
+    private final com.aiscam.antiscam.video.service.VideoService videoService;
 
     public SimulationStateAssembler(SimulationRoundRepository rounds, SimulationMessageRepository messages,
             SimulationReportRepository reports, ConfigurationSnapshots snapshots, TempAudioStore audio,
             SimulationTrustEventRepository trustEvents) {
-        this(rounds, messages, reports, snapshots, audio, trustEvents, null);
+        this(rounds, messages, reports, snapshots, audio, trustEvents, null, null);
+    }
+
+    public SimulationStateAssembler(SimulationRoundRepository rounds, SimulationMessageRepository messages,
+            SimulationReportRepository reports, ConfigurationSnapshots snapshots, TempAudioStore audio,
+            SimulationTrustEventRepository trustEvents, InterventionStateAssembler interventions) {
+        this(rounds, messages, reports, snapshots, audio, trustEvents, interventions, null);
     }
 
     @Autowired
     public SimulationStateAssembler(SimulationRoundRepository rounds, SimulationMessageRepository messages,
             SimulationReportRepository reports, ConfigurationSnapshots snapshots, TempAudioStore audio,
-            SimulationTrustEventRepository trustEvents, InterventionStateAssembler interventions) {
+            SimulationTrustEventRepository trustEvents, InterventionStateAssembler interventions,
+            com.aiscam.antiscam.video.service.VideoService videoService) {
         this.interventions = interventions;
+        this.videoService = videoService;
         this.rounds = rounds;
         this.messages = messages;
         this.reports = reports;
@@ -89,6 +98,7 @@ public class SimulationStateAssembler {
 
     public ReportView reportView(SimulationSession s) {
         boolean eligible=reportEligible(s);
+        com.aiscam.antiscam.video.web.VideoViews.Video video = videoOf(s);
         List<RiskPoint> series = eligible
                 ? rounds.findBySessionIdOrderByRoundNoAsc(s.getId()).stream().filter(SimulationRound::hasAnalysis)
                         .map(r -> new RiskPoint(r.getRoundNo(), r.getRiskScore(), trustChange(s, r.getRoundNo()))).toList()
@@ -97,7 +107,7 @@ public class SimulationStateAssembler {
                 : ReportEligibility.isLegacyExit(s) ? "LEGACY_NO_REPORT"
                 : ReportEligibility.isBusinessEnd(s) ? "NO_DIALOGUE" : "TECHNICAL_INTERRUPT";
         if (unavailable != null) return new ReportView(s.getId().toString(), s.getStatus().name(), null, unavailable,
-                null, null, series, null, ending(s));
+                null, null, series, null, ending(s), video);
         var row = reports.findById(s.getId()).orElseThrow(() -> ApiException.dataInconsistent("记录状态异常，请稍后重试"));
         var report = ReportViewMapper.summary(row);
         com.aiscam.antiscam.agent.AgentModels.ReportData content = null;
@@ -122,7 +132,12 @@ public class SimulationStateAssembler {
                 content = ReportViewMapper.content(row.getContentJson(),rounds.findBySessionIdOrderByRoundNoAsc(s.getId()).size(),s.getOutcomeCode().displayText());
             }
         }
-        return new ReportView(s.getId().toString(), s.getStatus().name(), report, null, outcome(s), content, series, content == null ? null : row.getContentSchemaVersion(), ending(s));
+        return new ReportView(s.getId().toString(), s.getStatus().name(), report, null, outcome(s), content, series, content == null ? null : row.getContentSchemaVersion(), ending(s), video);
+    }
+
+    /** Read-only final-cut projection shared by the summary report and the history detail. */
+    public com.aiscam.antiscam.video.web.VideoViews.Video videoOf(SimulationSession s) {
+        return videoService == null ? null : videoService.viewForSession(s.getId()).orElse(null);
     }
 
     public LiveMessage message(SimulationSession s, SimulationMessage m, int roundNo) {
