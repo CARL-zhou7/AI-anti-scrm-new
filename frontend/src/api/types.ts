@@ -209,7 +209,23 @@ export interface ReportView {
   sessionId: string; simulationStatus: SimulationStatus; report: ReportSummary | null
   unavailableReason: 'SIMULATION_RUNNING' | 'SIMULATION_INTERRUPTED' | 'TECHNICAL_INTERRUPT' | 'NO_DIALOGUE' | 'LEGACY_NO_REPORT' | null
   outcome: Outcome | null; content: ReportContent | null; riskSeries: { roundNo: number; score: number; trustChange?: Analysis['trustChange'] }[]
+  // V4 WATCH video: the reporting page discovers at most one video per session.
+  video?: VideoSummary | null
 }
+// ---- V4 AI simulated teaching video (WATCH). The video feature is session-shaped only at this projection.
+export type VideoKind = 'FULL' | 'PARTIAL'
+export type VideoRenderStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+export type VideoShareCheck = 'PENDING' | 'PASSED' | 'REJECTED'
+export interface VideoSummary {
+  videoId: string; sessionId: string; kind: VideoKind; renderStatus: VideoRenderStatus
+  shareCheck: VideoShareCheck; label: string; mediaUrl?: string | null; failureReason?: string | null
+  layoutUpgradeStatus?: 'AVAILABLE' | 'QUEUED' | 'RUNNING' | 'FAILED'
+  layoutVersion?: number
+}
+export interface VideoShare { shareId: string; url: string }
+export interface PendingVideoShare { videoId: string; shareCheck: 'PENDING' }
+export interface PublicVideo { label: string; aiSimulated: boolean; mediaUrl: string; shareId: string; videoId: string }
+export interface OkResult { applied: boolean }
 export interface FundFlow {
   sequenceNo: number; roundNo: number; messageId: string | null
   type: 'PAYMENT' | 'REFUND' | 'REWARD' | 'RESERVE_RELEASE'
@@ -270,6 +286,8 @@ export interface HistoryRound {
 export interface HistoryDetail {
   sessionId: string; status: SimulationStatus; startedAt: string; deadlineAt: string; endedAt: string | null
   rulesetVersion: string | null; funds: Funds; configuration: Configuration; rounds: HistoryRound[]; outcome: Outcome | null; interruption: Interruption | null; report: ReportSummary | null
+  // Read-only projection of this account's own final cut; no share state is exposed on the history page.
+  video?: VideoSummary | null
 }
 
 // ---- V1.4 administrator review gate (API-47~49)

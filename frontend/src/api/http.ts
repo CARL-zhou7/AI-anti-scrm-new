@@ -36,7 +36,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body.data
 }
 
-async function write<T>(path: string, method: 'POST' | 'PUT', body?: unknown): Promise<T> {
+async function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<T> {
     const token = await csrf.ensure()
     const form = body instanceof FormData
     try {
@@ -66,4 +66,5 @@ export const http = {
   post: <T>(path: string, body?: unknown) => write<T>(path, 'POST', body),
   put: <T>(path: string, body: unknown) => write<T>(path, 'PUT', body),
   postForm: <T>(path: string, body: FormData) => write<T>(path, 'POST', body),
+  remove: <T>(path: string) => write<T>(path, 'DELETE'),
 }

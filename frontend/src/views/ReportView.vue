@@ -6,9 +6,12 @@ import { simulationApi } from '../api/simulation'
 import { ApiError } from '../api/http'
 import type { ReportView, SimulationState } from '../api/types'
 import RiskChart from '../components/report/RiskChart.vue'
+import VideoPanel from '../components/report/VideoPanel.vue'
+import { useAuthStore } from '../stores/auth'
 import { riskColor, riskClass } from '../utils/risk'
 
 const route = useRoute()
+const auth = useAuthStore()
 const view = ref<ReportView | null>(null), state = ref<SimulationState | null>(null)
 const loading = ref(true), error = ref(''), retryError = ref(''), retrying = ref(false), exhausted = ref(false), notApplicable = ref(false)
 const generating = computed(() => view.value?.report?.status === 'PENDING' || view.value?.report?.status === 'RUNNING')
@@ -16,6 +19,9 @@ const reportV2 = computed(() => [2, 3, 4].includes(view.value?.contentSchemaVers
 const trustPoints = computed(() => (view.value?.riskSeries ?? []).flatMap(point =>
   point.trustChange ? [{ roundNo: point.roundNo, score: point.trustChange.after }] : []))
 const isAdmin = computed(() => route.meta.role === 'ADMIN')
+const accountId = computed(() => auth.account?.id ?? '')
+// Only a completely finished rehearsal has a video entry at all; the backend enforces the same rule.
+const videoEligible = computed(() => !isAdmin.value && view.value?.simulationStatus === 'FINISHED')
 const reportV1 = computed(() => view.value?.content && 'roundAnalyses' in view.value.content ? view.value.content : null)
 const trustAtRound = (roundNo: number) => {
   const change = view.value?.riskSeries.find(point => point.roundNo === roundNo)?.trustChange
@@ -149,6 +155,8 @@ onUnmounted(() => { version++; clearTimeout(timer) })
       </aside>
       <div class="report-body">
 
+      <VideoPanel v-if="view.simulationStatus !== 'RUNNING'" :video="view.video ?? null" :session-id="view.sessionId"
+        :eligible="videoEligible" :account-id="accountId" />
       <section v-if="view.unavailableReason && view.unavailableReason !== 'SIMULATION_RUNNING'" class="configuration-section" data-testid="report-interrupted">
         <h2>{{ view.unavailableReason === 'LEGACY_NO_REPORT' ? '旧版记录无正式报告' : view.unavailableReason === 'NO_DIALOGUE' ? '尚无完整对话，不生成正式复盘' : '本次演绎已中断，不生成正式复盘' }}</h2>
         <p>{{ state?.interruption?.message }}</p>

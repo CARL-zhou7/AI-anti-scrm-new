@@ -73,6 +73,21 @@ app:
       qwen-api-key: ${QWEN_ASR_API_KEY:${QWEN_API_KEY:}}
       qwen-model: ${QWEN_ASR_MODEL:qwen-audio-3.1-asr-flash}
       qwen-timeout-seconds: ${QWEN_ASR_TIMEOUT_SECONDS:60}
+  video:
+    store-dir: ${VIDEO_STORE_DIR:var/video-store}
+    work-dir: ${VIDEO_WORK_DIR:var/video-work}
+    ffmpeg-path: ${VIDEO_FFMPEG:}
+    worker-enabled: ${VIDEO_WORKER_ENABLED:true}
+    poll-ms: ${VIDEO_POLL_MS:2000}
+    initial-delay-ms: ${VIDEO_INITIAL_DELAY_MS:3000}
+    batch: ${VIDEO_BATCH:5}
+    render-max-attempts: ${VIDEO_RENDER_MAX_ATTEMPTS:2}
+    lease-seconds: ${VIDEO_LEASE_SECONDS:180}
+    ffmpeg-timeout-seconds: ${VIDEO_FFMPEG_TIMEOUT_SECONDS:600}
+    width: ${VIDEO_WIDTH:1920}
+    height: ${VIDEO_HEIGHT:1080}
+    fps: ${VIDEO_FPS:25}
+    share-secret: ${VIDEO_SHARE_SECRET:}
   security:
     session-cookie-secure: true
   admin:
