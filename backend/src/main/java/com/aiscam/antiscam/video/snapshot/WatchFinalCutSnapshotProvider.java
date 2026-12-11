@@ -24,6 +24,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -34,8 +37,10 @@ import org.springframework.stereotype.Component;
 @Component
 @Order(100)
 public class WatchFinalCutSnapshotProvider implements FinalCutSnapshotProvider {
+    private static final Logger log = LoggerFactory.getLogger(WatchFinalCutSnapshotProvider.class);
     private static final String DEFAULT_SCAMMER_VOICE = "longanyang_v3.1";
     private static final String DEFAULT_VICTIM_VOICE = "anruorou_v3.1";
+    private static final Duration AUDIO_BUDGET = Duration.ofMinutes(20);
 
     private final com.aiscam.antiscam.simulation.domain.SimulationSessionRepository sessions;
     private final com.aiscam.antiscam.simulation.domain.SimulationRoundRepository rounds;
@@ -91,16 +96,26 @@ public class WatchFinalCutSnapshotProvider implements FinalCutSnapshotProvider {
 
     @Override
     public FinalCutDraft materialize(FinalCutSnapshot snapshot) {
+        return materialize(snapshot, () -> true);
+    }
+
+    @Override
+    public FinalCutDraft materialize(FinalCutSnapshot snapshot, BooleanSupplier leaseValid) {
+        long audioDeadline = System.nanoTime() + AUDIO_BUDGET.toNanos();
+        Duration timeout = Duration.ofMillis(properties.getTts().getCallTimeoutMs());
         List<FinalCutAudio> audio = new ArrayList<>();
         Map<String, byte[]> avatarImages = new LinkedHashMap<>();
         for (var line : snapshot.lines()) {
+            if (!leaseValid.getAsBoolean()) throw new VideoException("LEASE_LOST");
             var segments = SentenceSegmenter.split(line.text());
             if (segments.isEmpty()) throw new VideoException("EMPTY_LINE");
             TtsClient.SynthesizedAudio synthesized;
             try {
-                synthesized = tts.synthesize(line.voiceId(), line.speed(), segments,
-                        Duration.ofMillis(properties.getTts().getCallTimeoutMs()));
+                synthesized = tts.synthesizeForVideo(line.voiceId(), line.speed(), segments,
+                        timeout, audioDeadline, leaseValid);
             } catch (TtsClient.TtsException ex) {
+                log.warn("WATCH video audio failed round={} line={} {}", line.roundNo(), audio.size() + 1,
+                        ex instanceof TtsClient.VideoTtsException ? ex.getMessage() : "category=tts_failed");
                 throw new VideoException("TTS_FAILED", ex);
             }
             long duration = Math.max(1, Mp3Frames.durationMillis(synthesized.mp3()));

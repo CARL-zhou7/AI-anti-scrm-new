@@ -2,6 +2,7 @@ package com.aiscam.antiscam.video.snapshot;
 
 import com.aiscam.antiscam.simulation.domain.SimulationSession;
 import com.aiscam.antiscam.video.domain.VideoKind;
+import java.util.function.BooleanSupplier;
 
 /**
  * Adapter seam between a module's final data and the video pipeline.
@@ -26,6 +27,10 @@ public interface FinalCutSnapshotProvider {
 
     /** Produces real audio per snapshot line (synthesized now or resolved from stored references). */
     FinalCutDraft materialize(FinalCutSnapshot snapshot);
+
+    default FinalCutDraft materialize(FinalCutSnapshot snapshot, BooleanSupplier leaseValid) {
+        return materialize(snapshot);
+    }
 
     /** Re-verifies a stored snapshot against the module's finalized data before a share check can pass. */
     boolean verify(FinalCutSnapshot snapshot);

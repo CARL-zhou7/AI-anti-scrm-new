@@ -136,7 +136,8 @@ public class VideoTaskExecutor {
             FinalCutSnapshot snapshot = readSnapshot(video);
             FinalCutSnapshotProvider provider = providerFor(snapshot);
             guard.requireValid();
-            FinalCutDraft draft = provider.materialize(upgrade ? provider.forLayoutUpgrade(snapshot) : snapshot);
+            FinalCutDraft draft = provider.materialize(upgrade ? provider.forLayoutUpgrade(snapshot) : snapshot,
+                    guard::stillValid);
             guard.requireValid();
             work = Path.of(properties.getWorkDir()).toAbsolutePath().normalize()
                     .resolve("render-" + videoId + "-" + generationPath + "-" + UUID.randomUUID());
