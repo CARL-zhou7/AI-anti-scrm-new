@@ -140,7 +140,9 @@ public class SimulationService {
         var message = messages.findById(mid).orElseThrow(ApiException::notFound);
         var round = rounds.findById(message.getRoundId()).orElseThrow(ApiException::notFound);
         var session = sessions.findById(round.getSessionId()).orElseThrow(ApiException::notFound);
-        if (session.getId() != sessionId || session.getUserId() != userId) throw ApiException.notFound();
+        if (session.getId() != sessionId || session.getUserId() != userId || session.isDeleted()) {
+            throw ApiException.notFound();
+        }
         if (!session.isRunning() || round.getRoundNo() != session.getCurrentRoundNo()) throw ApiException.audioExpired();
         if (message.getPresentationStatus() == PresentationStatus.PENDING) throw ApiException.audioNotReady();
         if (message.getPresentationStatus() != PresentationStatus.PRESENTING) throw ApiException.audioExpired();
@@ -149,7 +151,7 @@ public class SimulationService {
 
     private SimulationSession owned(long userId, String id) {
         var s = sessions.findById(PageQuery.id(id)).orElseThrow(ApiException::notFound);
-        if (s.getUserId() != userId) throw ApiException.notFound();
+        if (s.getUserId() != userId || s.isDeleted()) throw ApiException.notFound();
         return s;
     }
 

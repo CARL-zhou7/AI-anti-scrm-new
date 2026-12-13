@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import VideoPanel from '../components/report/VideoPanel.vue'
 import ShareView from '../views/ShareView.vue'
 import { videoApi } from '../api/video'
@@ -146,7 +147,7 @@ it('drops a late response from a request started under the previous account', as
 it('plays a shared video anonymously and reports a revoked link as not found', async () => {
   const shared: PublicVideo = { label: 'AI 模拟', aiSimulated: true, mediaUrl: '/anti.scam/v1/shared-videos/tok123/media', shareId: 's1', videoId: '7' }
   vi.spyOn(videoApi, 'shared').mockResolvedValueOnce(shared)
-  const wrapper = mount(ShareView); await flushPromises()
+  const wrapper = mount(ShareView, { global: { plugins: [createPinia()], stubs: ['RouterLink'] } }); await flushPromises()
   expect(wrapper.get('[data-testid=share-ai-label]').text()).toBe('AI 模拟')
   expect(wrapper.get('[data-testid=share-player]').attributes('src')).toContain('/shared-videos/tok123/media')
   expect(wrapper.text()).not.toContain('账号')
@@ -154,7 +155,7 @@ it('plays a shared video anonymously and reports a revoked link as not found', a
 
   const { ApiError } = await import('../api/http')
   vi.spyOn(videoApi, 'shared').mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '访问的资源不存在'))
-  const revoked = mount(ShareView); await flushPromises()
+  const revoked = mount(ShareView, { global: { plugins: [createPinia()], stubs: ['RouterLink'] } }); await flushPromises()
   expect(revoked.get('[data-testid=share-error]').text()).toContain('链接无效或已撤回')
 })
 

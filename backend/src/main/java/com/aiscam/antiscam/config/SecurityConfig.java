@@ -60,7 +60,10 @@ public class SecurityConfig {
                                                 .noneMatch(role -> role.getAuthority().equals("ROLE_ADMIN"))))
                         .requestMatchers("/anti.scam/v1/home", "/anti.scam/v1/news", "/anti.scam/v1/me/membership").hasRole("USER")
                         .requestMatchers("/anti.scam/v1/cases", "/anti.scam/v1/cases/**", "/anti.scam/v1/voice-transcripts",
-                                "/anti.scam/v1/voice-transcripts/**", "/anti.scam/v1/me/activity").hasRole("USER")
+                                "/anti.scam/v1/voice-transcripts/**", "/anti.scam/v1/me/activity",
+                                "/anti.scam/v1/me/trash", "/anti.scam/v1/videos/*/favorite",
+                                "/anti.scam/v1/videos/*/visits", "/anti.scam/v1/videos/*/saved-media",
+                                "/anti.scam/v1/shared-videos/*/visits").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/scenarios",
                                 "/anti.scam/v1/scammer-profiles/**", "/anti.scam/v1/victim-profiles/**",
                                 "/anti.scam/v1/avatars/**").hasAnyRole("USER", "ADMIN")

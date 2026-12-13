@@ -9,4 +9,5 @@ export const historyApi = {
     return http.get<HistoryPage>('/simulations' + (query.size ? `?${query}` : ''))
   },
   detail: (id: string) => http.get<HistoryDetail>(`/simulations/${encodeURIComponent(id)}/detail`),
+  visit: (id: string) => http.post<HistoryDetail>(`/history/${encodeURIComponent(id)}/visits`),
 }

@@ -10,6 +10,11 @@ import java.time.Instant;
 @Entity
 @Table(name = "simulation_session")
 public class SimulationSession {
+    @Column(name = "deleted_at", insertable = false, updatable = false, columnDefinition = "datetime(3)")
+    private Instant deletedAt;
+
+    public boolean isDeleted() { return deletedAt != null; }
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     @Column(name = "user_id", nullable = false)

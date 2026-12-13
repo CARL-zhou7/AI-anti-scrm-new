@@ -1,6 +1,7 @@
 package com.aiscam.antiscam.video.service;
 
 import com.aiscam.antiscam.config.VideoProperties;
+import com.aiscam.antiscam.common.error.ApiException;
 import com.aiscam.antiscam.video.domain.VideoKind;
 import com.aiscam.antiscam.volunteer.submission.DomainJobRepository;
 import com.aiscam.antiscam.volunteer.submission.DomainJobRepository.Claim;
@@ -25,19 +26,21 @@ public class VideoJobFence {
     private final JdbcTemplate jdbc;
     private final VideoProperties properties;
     private final TransactionTemplate transactions;
+    private final PersonalAssetLifecycle lifecycle;
 
     public VideoJobFence(DomainJobRepository jobs, JdbcTemplate jdbc, VideoProperties properties,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, PersonalAssetLifecycle lifecycle) {
         this.jobs = jobs;
         this.jdbc = jdbc;
         this.properties = properties;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.lifecycle = lifecycle;
     }
 
     /** Starts a render only while this claim still owns a live lease, atomically moving the video to RUNNING. */
     public boolean begin(long videoId, Claim claim) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
-            if (!jobs.renew(claim, properties.getLeaseSeconds())) {
+            if (!lockVisible(videoId) || !jobs.renew(claim, properties.getLeaseSeconds())) {
                 status.setRollbackOnly();
                 return false;
             }
@@ -66,7 +69,7 @@ public class VideoJobFence {
     public boolean complete(long videoId, int revision, VideoKind kind, String snapshotRef, String objectRef,
             String subtitleRef, String coverRef, Claim claim) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
-            if (!jobs.succeededIfCurrent(claim)) {
+            if (!lockVisible(videoId) || !jobs.succeededIfCurrent(claim)) {
                 status.setRollbackOnly();
                 return false;
             }
@@ -96,7 +99,7 @@ public class VideoJobFence {
     public boolean replaceLayout(long videoId, String expectedObjectRef, String objectRef,
             String subtitleRef, String coverRef, Claim claim) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
-            if (!jobs.succeededIfCurrent(claim)) {
+            if (!lockVisible(videoId) || !jobs.succeededIfCurrent(claim)) {
                 status.setRollbackOnly();
                 return false;
             }
@@ -114,7 +117,7 @@ public class VideoJobFence {
     /** Re-queues a retryable failure and returns the video to QUEUED in the same transaction. */
     public boolean retry(long videoId, String errorCode, Claim claim) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
-            if (!jobs.retryIfCurrent(claim, RETRY_BACKOFF_SECONDS, errorCode)) {
+            if (!lockVisible(videoId) || !jobs.retryIfCurrent(claim, RETRY_BACKOFF_SECONDS, errorCode)) {
                 status.setRollbackOnly();
                 return false;
             }
@@ -130,7 +133,7 @@ public class VideoJobFence {
     /** Marks the job terminal (optionally the video as well). A stale generation changes nothing. */
     public boolean fail(long videoId, String errorCode, boolean videoFailed, Claim claim) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
-            if (!jobs.failedIfCurrent(claim, errorCode)) {
+            if (!lockVisible(videoId) || !jobs.failedIfCurrent(claim, errorCode)) {
                 status.setRollbackOnly();
                 return false;
             }
@@ -151,6 +154,7 @@ public class VideoJobFence {
      */
     public boolean shareChecked(long videoId, int revision, boolean passed, String reason, Claim claim) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
+            if (!lockVisible(videoId)) return false;
             boolean job = passed ? jobs.succeededIfCurrent(claim)
                     : jobs.failedIfCurrent(claim, VideoTaskExecutor.boundedCode(reason));
             if (!job) {
@@ -160,8 +164,8 @@ public class VideoJobFence {
             int videoRows = jdbc.update("""
                     UPDATE teaching_video SET share_check = ?, share_checked_revision = ?,
                       row_version = row_version + 1, updated_at = NOW(3)
-                    WHERE id = ? AND deleted_at IS NULL AND render_status = 'SUCCEEDED'
-                    """, passed ? "PASSED" : "REJECTED", revision, videoId);
+                    WHERE id = ? AND deleted_at IS NULL AND render_status = 'SUCCEEDED' AND rendered_revision = ?
+                    """, passed ? "PASSED" : "REJECTED", revision, videoId, revision);
             if (videoRows != 1) {
                 status.setRollbackOnly();
                 return false;
@@ -179,5 +183,15 @@ public class VideoJobFence {
             }
             return true;
         }));
+    }
+
+    private boolean lockVisible(long id) {
+        try {
+            return lifecycle.lockParent(PersonalAssetLifecycle.Kind.VIDEO, id).deletedAt() == null
+                    && lifecycle.lockVideoRow(id).deletedAt() == null;
+        } catch (ApiException missing) {
+            if (missing.status == 404) return false;
+            throw missing;
+        }
     }
 }

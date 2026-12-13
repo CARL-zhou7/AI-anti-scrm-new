@@ -1,0 +1,153 @@
+package com.aiscam.antiscam.history.service;
+
+import static com.aiscam.antiscam.video.service.PersonalVideoAccess.LIVE_SHARE;
+
+import com.aiscam.antiscam.common.error.ApiException;
+import com.aiscam.antiscam.common.web.SignedCursor;
+import com.aiscam.antiscam.content.page.PageQuery;
+import com.aiscam.antiscam.history.web.dto.HistoryViews.HistoryDetail;
+import com.aiscam.antiscam.video.service.PersonalAssetLifecycle;
+import com.aiscam.antiscam.video.service.PersonalAssetLifecycle.Trash;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.function.Function;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class PersonalActivityService {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Activity(Kind kind, String targetId, String title, Instant at, String mode, int contractVersion) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Page<T>(List<T> items, String nextCursor) {}
+    public enum Kind { WATCH, REVERSE, REPORT, VIDEO, FAVORITE, FOOTPRINT, CONTRIBUTION, REVIEW }
+
+    private static final String SESSION_LIST = """
+            SELECT s.id, 'WATCH' AS target_type, %s AS activity_at,
+              COALESCE(s.scenario_snapshot->>'$.name', '观看会话') AS title
+            FROM simulation_session s %s WHERE s.user_id = :owner AND s.deleted_at IS NULL
+            """;
+    private static final String VIDEO_LIST = """
+            SELECT v.id, 'VIDEO' AS target_type, %s AS activity_at,
+              CASE WHEN v.owner_id = :owner THEN COALESCE(s.scenario_snapshot->>'$.name', v.label)
+                ELSE v.label END AS title
+            FROM teaching_video v JOIN simulation_session s ON s.id = v.session_id AND s.user_id = v.owner_id
+            %s WHERE v.deleted_at IS NULL AND s.deleted_at IS NULL AND (%s)
+            """;
+    private static final String WATCH_FOOTPRINT = SESSION_LIST.formatted("f.last_viewed_at", """
+            JOIN view_footprint f ON f.target_id = s.id AND f.user_id = s.user_id AND f.target_kind = 'WATCH'
+            """);
+    private static final String VIDEO_FOOTPRINT = VIDEO_LIST.formatted("f.last_viewed_at", """
+            JOIN view_footprint f ON f.target_id = v.id AND f.user_id = :owner AND f.target_kind = 'VIDEO'
+            LEFT JOIN video_share sh ON sh.id = f.share_id
+            """, "v.owner_id = :owner OR " + LIVE_SHARE);
+    private static final String SESSION_TRASH = """
+            SELECT id, 'SESSION' AS target_type, deleted_at AS activity_at, purge_at
+            FROM simulation_session WHERE user_id = :owner AND deleted_at IS NOT NULL AND purge_at > UTC_TIMESTAMP(3)
+            """;
+    private static final String VIDEO_TRASH = """
+            SELECT v.id, 'VIDEO' AS target_type, v.deleted_at AS activity_at, v.purge_at
+            FROM teaching_video v JOIN simulation_session s ON s.id = v.session_id AND s.user_id = v.owner_id
+            WHERE v.owner_id = :owner AND v.deleted_at IS NOT NULL AND v.purge_at > UTC_TIMESTAMP(3)
+              AND v.deletion_batch IS NOT NULL AND s.deleted_at IS NULL
+            """;
+
+    private final SignedCursor cursors = new SignedCursor();
+    private final NamedParameterJdbcTemplate jdbc;
+    private final HistoryService history;
+
+    public PersonalActivityService(NamedParameterJdbcTemplate jdbc, HistoryService history) {
+        this.jdbc = jdbc;
+        this.history = history;
+    }
+
+    public Page<Activity> list(long owner, Kind kind, String cursor, int limit) {
+        String sql = switch (kind) {
+            case WATCH -> SESSION_LIST.formatted("s.started_at", "");
+            case REPORT -> SESSION_LIST.formatted("r.updated_at", "JOIN simulation_report r ON r.session_id = s.id");
+            case VIDEO -> VIDEO_LIST.formatted("v.created_at", "", "v.owner_id = :owner");
+            case FAVORITE -> VIDEO_LIST.formatted("f.created_at", """
+                    JOIN video_favorite f ON f.target_id = v.id AND f.user_id = :owner
+                    LEFT JOIN video_share sh ON sh.id = f.share_id
+                    """, "v.owner_id = :owner OR " + LIVE_SHARE);
+            case FOOTPRINT -> WATCH_FOOTPRINT + " UNION ALL " + VIDEO_FOOTPRINT;
+            case REVERSE, CONTRIBUTION, REVIEW -> null;
+        };
+        var query = pageQuery(owner, kind.name(), cursor, limit);
+        if (sql == null) return new Page<>(List.of(), null);
+        return page(owner, kind.name(), sql, query, limit, (rs, row) -> {
+            boolean watch = "WATCH".equals(rs.getString("target_type"));
+            return new Activity(kind, rs.getString("id"), rs.getString("title"), time(rs, "activity_at"),
+                    watch ? "WATCH" : null, watch ? 3 : 4);
+        }, item -> new Key(item.at(), item.targetId(), item.mode() == null ? "VIDEO" : "WATCH"));
+    }
+
+    public Page<Trash> trash(long owner, PersonalAssetLifecycle.Kind kind,
+            String cursor, int limit) {
+        String filter = kind == null ? "TRASH" : "TRASH:" + kind;
+        String sql = kind == null ? SESSION_TRASH + " UNION ALL " + VIDEO_TRASH
+                : switch (kind) {
+                    case SESSION -> SESSION_TRASH;
+                    case VIDEO -> VIDEO_TRASH;
+                };
+        return page(owner, filter, sql, pageQuery(owner, filter, cursor, limit), limit,
+                (rs, row) -> new Trash(PersonalAssetLifecycle.Kind.valueOf(rs.getString("target_type")),
+                        rs.getString("id"), time(rs, "activity_at"),
+                        time(rs, "purge_at")), item -> new Key(item.deletedAt(), item.targetId(), item.kind().name()));
+    }
+
+    private MapSqlParameterSource pageQuery(long owner, String scope, String cursor, int limit) {
+        if (limit < 1 || limit > 100) throw new ApiException(400, "INVALID_REQUEST", "分页大小须为1至100");
+        var args = new MapSqlParameterSource("owner", owner).addValue("size", limit + 1);
+        if (cursor != null) {
+            var key = cursors.decode(scope, Long.toString(owner), cursor)
+                    .orElseThrow(ApiException::invalidCursor).split(":");
+            args.addValue("before", LocalDateTime.ofInstant(Instant.ofEpochMilli(Long.parseLong(key[0])), ZoneOffset.UTC));
+            args.addValue("id", Long.parseLong(key[1]));
+            args.addValue("type", key[2]);
+        }
+        return args;
+    }
+
+    private <T> Page<T> page(long owner, String scope, String sql, MapSqlParameterSource args, int limit,
+            RowMapper<T> mapper, Function<T, Key> keyOf) {
+        String before = args.hasValue("before") ? "WHERE (activity_at, id, target_type) < (:before, :id, :type)" : "";
+        var rows = jdbc.query("""
+                SELECT * FROM (%s) entries %s ORDER BY activity_at DESC, id DESC, target_type DESC LIMIT :size
+                """.formatted(sql, before), args, mapper);
+        if (rows.size() <= limit) return new Page<>(rows, null);
+        var key = keyOf.apply(rows.get(limit - 1));
+        return new Page<>(rows.subList(0, limit), cursors.encode(scope, Long.toString(owner),
+                key.at().toEpochMilli() + ":" + key.id() + ":" + key.type()));
+    }
+
+    private record Key(Instant at, String id, String type) {}
+
+    private static Instant time(ResultSet rs, String column) throws SQLException {
+        return rs.getObject(column, LocalDateTime.class).toInstant(ZoneOffset.UTC);
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public HistoryDetail openWatch(long owner, String id) {
+        var args = new MapSqlParameterSource("owner", owner).addValue("id", PageQuery.id(id));
+        if (jdbc.queryForList("""
+                SELECT id FROM simulation_session WHERE user_id = :owner AND id = :id AND deleted_at IS NULL FOR UPDATE
+                """, args).isEmpty()) throw ApiException.notFound();
+        var detail = history.detail(owner, id, false);
+        jdbc.update("""
+                INSERT INTO view_footprint(user_id, target_kind, target_id, last_viewed_at)
+                VALUES (:owner, 'WATCH', :id, UTC_TIMESTAMP(3))
+                ON DUPLICATE KEY UPDATE last_viewed_at = GREATEST(last_viewed_at, UTC_TIMESTAMP(3))
+                """, args);
+        return detail;
+    }
+}

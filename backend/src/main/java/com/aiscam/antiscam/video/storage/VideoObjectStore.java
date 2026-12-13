@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Comparator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -64,6 +65,16 @@ public class VideoObjectStore {
             Files.deleteIfExists(resolve(relativePath));
         } catch (IOException ignored) {
             // Purge is best effort here; access control never depends on the bytes being gone.
+        }
+    }
+
+    public void purgeSession(long sessionId) {
+        Path directory = resolve("videos/" + sessionId);
+        if (Files.notExists(directory)) return;
+        try (var files = Files.walk(directory)) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
+        } catch (IOException failure) {
+            throw new VideoException("STORE_PURGE_FAILED", failure);
         }
     }
 

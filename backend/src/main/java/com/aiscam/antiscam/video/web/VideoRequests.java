@@ -25,7 +25,11 @@ final class VideoRequests {
         if (!node.isObject() || node.size() != 1 || !node.path("requestKey").isTextual()) {
             throw invalid("请求体只能包含 requestKey");
         }
-        String key = node.get("requestKey").asText().toLowerCase(Locale.ROOT);
+        return uuid(node.get("requestKey").asText());
+    }
+
+    static String uuid(String raw) {
+        String key = raw.toLowerCase(Locale.ROOT);
         if (!UUID.matcher(key).matches()) throw invalid("请求编号必须是 UUID");
         return key;
     }

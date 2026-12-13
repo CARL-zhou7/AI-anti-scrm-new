@@ -4,6 +4,7 @@ import { historyApi } from '../api/history'
 import type { HistoryItem, SimulationStatus } from '../api/types'
 import { formatShanghai } from '../utils/time'
 
+defineProps<{ embedded?: boolean }>()
 const items = ref<HistoryItem[]>([]), cursor = ref<string | null>(null), hasMore = ref(false)
 const busy = ref(true), error = ref('')
 const statuses: Record<SimulationStatus, string> = { RUNNING: '进行中', FINISHED: '已结束', INTERRUPTED: '已中断' }
@@ -29,8 +30,8 @@ onMounted(() => load())
 </script>
 
 <template>
-  <div class="home-layout history-page" data-testid="history" :aria-busy="busy">
-    <header class="configuration-section history-heading"><span class="eyebrow">回顾与学习</span><h1>个人历史</h1><p>回顾本人已保存的演绎过程与复盘报告。时间均为北京时间。</p></header>
+  <div :class="{ 'home-layout': !embedded }" class="history-page" data-testid="history" :aria-busy="busy">
+    <header v-if="!embedded" class="configuration-section history-heading"><span class="eyebrow">回顾与学习</span><h1>个人历史</h1><p>回顾本人已保存的演绎过程与复盘报告。时间均为北京时间。</p></header>
     <p v-if="busy" class="loading-state motion-pending" data-testid="history-loading" role="status">正在读取历史记录…</p>
     <section v-if="error" class="load-error" data-testid="history-error" role="alert">
       <p>{{ error }}</p><button class="button button-primary" data-testid="history-retry" :disabled="busy" @click="load(items.length > 0)">重新读取</button>

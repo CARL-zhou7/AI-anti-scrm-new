@@ -34,6 +34,7 @@ public class ReportService {
     }
 
     private SimulationSession owned(long userId, String id) {
-        return sessions.findById(PageQuery.id(id)).filter(s -> s.getUserId() == userId).orElseThrow(ApiException::notFound);
+        return sessions.findById(PageQuery.id(id)).filter(s -> s.getUserId() == userId && !s.isDeleted())
+                .orElseThrow(ApiException::notFound);
     }
 }

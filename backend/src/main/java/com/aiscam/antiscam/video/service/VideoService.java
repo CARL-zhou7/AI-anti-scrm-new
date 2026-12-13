@@ -26,12 +26,12 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 /**
  * Owner-facing video lifecycle: on-demand generation from a frozen final-cut snapshot, private playback, anonymous
@@ -48,7 +48,6 @@ public class VideoService {
 
     private static final String GENERATE_OPERATION = "POST /videos";
     private static final String SHARE_OPERATION = "POST /videos/shares";
-    private static final long DELETE_RETENTION_DAYS = 30;
 
     private final SimulationSessionRepository sessions;
     private final TeachingVideoRepository videos;
@@ -61,11 +60,12 @@ public class VideoService {
     private final VideoProperties properties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final PersonalAssetLifecycle lifecycle;
 
     public VideoService(SimulationSessionRepository sessions,
             TeachingVideoRepository videos, VideoShareRepository shares, List<FinalCutSnapshotProvider> providers,
             DomainJobRepository jobs, VideoObjectStore store, VideoCommandRepository commands, ShareTokens tokens,
-            VideoProperties properties, ObjectMapper objectMapper, Clock clock) {
+            VideoProperties properties, ObjectMapper objectMapper, Clock clock, PersonalAssetLifecycle lifecycle) {
         this.sessions = sessions;
         this.videos = videos;
         this.shares = shares;
@@ -77,6 +77,7 @@ public class VideoService {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.lifecycle = lifecycle;
     }
 
     /**
@@ -88,7 +89,7 @@ public class VideoService {
     public VideoResult generate(long userId, String sessionIdRaw, String requestKey) {
         long sessionId = PageQuery.id(sessionIdRaw);
         SimulationSession session = sessions.lockById(sessionId)
-                .filter(value -> value.getUserId() == userId)
+                .filter(value -> value.getUserId() == userId && !value.isDeleted())
                 .orElseThrow(ApiException::notFound);
         if (session.getStatus() != SimulationStatus.FINISHED) {
             throw new ApiException(409, "STATE_CONFLICT", session.getStatus() == SimulationStatus.RUNNING
@@ -104,6 +105,7 @@ public class VideoService {
         }
         Optional<TeachingVideo> existing = videos.findBySessionId(sessionId);
         if (existing.isPresent()) {
+            if (existing.get().isDeleted()) throw new ApiException(409, "STATE_CONFLICT", "请从回收站恢复本场视频");
             commands.remember(actor, GENERATE_OPERATION, requestKey, requestHash,
                     videoRef(existing.get()), clock.instant());
             return result(existing.get());
@@ -125,9 +127,9 @@ public class VideoService {
     }
 
     /** Owner-requested replacement. The existing media stays live until the separate job succeeds. */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public VideoResult upgradeLayout(long userId, String videoIdRaw) {
-        TeachingVideo video = owned(userId, videoIdRaw);
+        TeachingVideo video = lockOwned(userId, videoIdRaw);
         if (!canUpgradeLayout(video)) return result(video);
         Instant now = clock.instant();
         String key = videoRef(video);
@@ -143,9 +145,9 @@ public class VideoService {
     }
 
     /** Explicit retry after a failed render. Queued/running repeats are idempotent. */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public VideoResult retry(long userId, String videoIdRaw) {
-        TeachingVideo video = owned(userId, videoIdRaw);
+        TeachingVideo video = lockOwned(userId, videoIdRaw);
         if (video.getRenderStatus() == RenderStatus.SUCCEEDED) {
             throw new ApiException(409, "STATE_CONFLICT", "视频已生成，无需重试");
         }
@@ -185,11 +187,11 @@ public class VideoService {
      * Creates or replays the single anonymous link of a shareable video. While the share check is still running the same
      * request key returns a pending envelope, and after it passes the very same key returns the activated link.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ShareResult share(long userId, String videoIdRaw, String requestKey) {
-        TeachingVideo video = owned(userId, videoIdRaw);
+        TeachingVideo video = lockOwned(userId, videoIdRaw);
         Instant now = clock.instant();
-        if (video.getRenderStatus() != RenderStatus.SUCCEEDED) {
+        if (video.getRenderStatus() != RenderStatus.SUCCEEDED || !store.exists(video.getObjectRef())) {
             throw new ApiException(409, "VIDEO_NOT_READY", "视频尚未生成完成");
         }
         if (video.getKind() != VideoKind.FULL) {
@@ -214,40 +216,22 @@ public class VideoService {
         share = shares.saveAndFlush(share);
         commands.remember(actor, SHARE_OPERATION, requestKey, requestHash, shareRef(share), now);
         if (checkPassed) return new ShareResult(new VideoViews.Share(shareId(share), url(token)), 201);
-        jobs.enqueue(VideoTaskExecutor.SHARE_KIND,
-                VideoTaskExecutor.shareBusinessKey(video.getId(), video.getRenderedRevision()),
-                video.getSnapshotRef(), now);
+        String jobKey = VideoTaskExecutor.shareBusinessKey(video.getId(), video.getRenderedRevision());
+        if (!jobs.requeueFailed(VideoTaskExecutor.SHARE_KIND, jobKey, now)) {
+            jobs.enqueue(VideoTaskExecutor.SHARE_KIND, jobKey, video.getSnapshotRef(), now);
+        }
         return new ShareResult(new VideoViews.Pending(videoId(video), ShareCheck.PENDING.name()), 202);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean revokeShare(long userId, String videoIdRaw, String shareIdRaw) {
-        TeachingVideo video = owned(userId, videoIdRaw);
+        TeachingVideo video = lockOwned(userId, videoIdRaw);
         VideoShare share = shares.findByIdAndVideoId(PageQuery.id(shareIdRaw), video.getId())
                 .orElseThrow(ApiException::notFound);
         if (share.getStatus() != ShareStatus.REVOKED) {
             share.revoke(clock.instant());
             shares.save(share);
         }
-        return true;
-    }
-
-    /** Soft deletion plus immediate revocation of every live link; object bytes are dropped for privacy. */
-    @Transactional
-    public boolean delete(long userId, String videoIdRaw) {
-        TeachingVideo video = owned(userId, videoIdRaw);
-        Instant now = clock.instant();
-        for (VideoShare share : shares.findByVideoIdAndStatusIn(video.getId(),
-                List.of(ShareStatus.ACTIVE, ShareStatus.PENDING))) {
-            share.revoke(now);
-            shares.save(share);
-        }
-        store.delete(video.getObjectRef());
-        store.delete(video.getSubtitleRef());
-        store.delete(video.getCoverRef());
-        store.delete(video.getSnapshotRef());
-        video.softDelete(now, now.plus(DELETE_RETENTION_DAYS, ChronoUnit.DAYS), "SELF");
-        videos.save(video);
         return true;
     }
 
@@ -275,8 +259,13 @@ public class VideoService {
     }
 
     private ShareResult replay(TeachingVideo video, VideoShare share) {
+        if (expired(share)) throw new ApiException(409, "STATE_CONFLICT", "该分享已过期，请重新发起分享");
         String token = tokens.derive(share.getVideoId(), share.getVideoRevision(), share.getTokenNonce());
+        if (!MessageDigest.isEqual(tokens.hash(token), share.getTokenHash())) {
+            throw new ApiException(409, "STATE_CONFLICT", "该分享凭据无法重发，请重新发起分享");
+        }
         if (share.getStatus() == ShareStatus.ACTIVE) {
+            published(share);
             return new ShareResult(new VideoViews.Share(shareId(share), url(token)), 200);
         }
         if (share.getStatus() == ShareStatus.PENDING) {
@@ -290,22 +279,31 @@ public class VideoService {
         throw new ApiException(409, "STATE_CONFLICT", "该分享已撤回，请重新发起分享");
     }
 
-    private Published published(String token) {
+    Published published(String token) {
         if (!tokens.isWellFormed(token)) throw ApiException.notFound();
         VideoShare share = shares.findByTokenHash(tokens.hash(token))
-                .filter(value -> value.getStatus() == ShareStatus.ACTIVE)
-                .filter(value -> value.getShareCheck() == ShareCheck.PASSED)
                 .orElseThrow(ApiException::notFound);
+        return published(share);
+    }
+
+    Published published(VideoShare share) {
+        if (share.getStatus() != ShareStatus.ACTIVE || share.getShareCheck() != ShareCheck.PASSED || expired(share)) {
+            throw ApiException.notFound();
+        }
         TeachingVideo video = videos.findByIdAndDeletedAtIsNull(share.getVideoId()).orElseThrow(ApiException::notFound);
-        if (video.getRenderStatus() != RenderStatus.SUCCEEDED
+        if (!parentVisible(video) || video.getKind() != VideoKind.FULL || video.getRenderStatus() != RenderStatus.SUCCEEDED
                 || video.getShareCheck() != ShareCheck.PASSED
-                || video.getObjectRef() == null
+                || !store.exists(video.getObjectRef())
                 || video.getShareCheckedRevision() == null
                 || video.getShareCheckedRevision() != share.getVideoRevision()
                 || video.getRenderedRevision() != share.getVideoRevision()) {
             throw ApiException.notFound();
         }
         return new Published(share, video);
+    }
+
+    private boolean expired(VideoShare share) {
+        return share.getExpiresAt() != null && !PersonalAssetLifecycle.instant(lifecycle.now()).isBefore(share.getExpiresAt());
     }
 
     private boolean shareCheckPassed(TeachingVideo video) {
@@ -318,11 +316,25 @@ public class VideoService {
         return shares.findByIdAndVideoId(refId(ref, "share:"), videoId).orElse(null);
     }
 
+    private TeachingVideo lockOwned(long userId, String idRaw) {
+        long id = PageQuery.id(idRaw);
+        var parent = lifecycle.lockParent(PersonalAssetLifecycle.Kind.VIDEO, id);
+        if (parent.deletedAt() != null || parent.owner() != userId) throw ApiException.notFound();
+        lifecycle.lockVideoRow(id);
+        return owned(userId, idRaw);
+    }
+
     private TeachingVideo owned(long userId, String idRaw) {
         TeachingVideo video = videos.findByIdAndDeletedAtIsNull(PageQuery.id(idRaw))
                 .filter(value -> value.getOwnerId() == userId)
+                .filter(this::parentVisible)
                 .orElseThrow(ApiException::notFound);
         return video;
+    }
+
+    private boolean parentVisible(TeachingVideo video) {
+        return sessions.findById(video.getSessionId())
+                .filter(session -> !session.isDeleted() && session.getUserId() == video.getOwnerId()).isPresent();
     }
 
     private VideoResult result(TeachingVideo video) {
@@ -388,7 +400,7 @@ public class VideoService {
         }
     }
 
-    private record Published(VideoShare share, TeachingVideo video) {}
+    record Published(VideoShare share, TeachingVideo video) {}
 
     /** Kept separate so the tiny helper stays testable and the media math matches the file on disk. */
     static final class VideoMediaSize {

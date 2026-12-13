@@ -5,6 +5,8 @@ import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
 import RegistrationPracticeView from '../views/RegistrationPracticeView.vue'
 import HomeView from '../views/HomeView.vue'
+import PersonalHomeView from '../views/PersonalHomeView.vue'
+import PersonalVideoView from '../views/PersonalVideoView.vue'
 import HistoryView from '../views/HistoryView.vue'
 import HistoryDetailView from '../views/HistoryDetailView.vue'
 import MyCasesView from '../views/MyCasesView.vue'
@@ -30,7 +32,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/home' },
     { path: '/login', component: LoginView, meta: { title: '登录', public: true } },
-    // V4: the only anonymous page that can play a shared teaching video; no account data is read.
+    // Guests and signed-in viewers can open the same share URL.
     { path: '/share/:token', component: ShareView, meta: { title: 'AI 模拟演绎视频', public: true } },
     { path: '/register', component: RegisterView, meta: { title: '注册', public: true, depth: 1 } },
     { path: '/register/practice', component: RegistrationPracticeView, meta: { title: '注册学习账号', public: true, depth: 1 } },
@@ -40,6 +42,8 @@ const router = createRouter({
     { path: '/simulation', component: SimulationView, meta: { title: '情景演绎', role: 'USER', fullscreen: true } },
     { path: '/simulations/:id/report', component: ReportView, meta: { title: '分析复盘', role: 'USER', depth: 2 } },
     { path: '/history', component: HistoryView, meta: { title: '个人历史', role: 'USER' } },
+    { path: '/me', component: PersonalHomeView, meta: { title: '个人主页', role: 'USER' } },
+    { path: '/me/videos/:id', component: PersonalVideoView, meta: { title: '视频详情', role: 'USER', depth: 1 } },
     { path: '/history/:id', component: HistoryDetailView, meta: { title: '历史详情', role: 'USER', depth: 1 } },
     { path: '/cases', component: MyCasesView, meta: { title: '我的投稿', role: 'USER' } },
     { path: '/cases/new', component: SubmitCaseView, meta: { title: '提交真实案例', role: 'USER', depth: 1 } },
@@ -66,6 +70,7 @@ router.beforeEach(async to => {
   if (to.path === '/login' && !loginRole.current()) return
   if (!auth.ready && to.meta.role) loginRole.set(to.meta.role as 'USER' | 'ADMIN')
   await auth.bootstrap()
+  if (to.matched.some(record => record.path === '/share/:token')) return
   if (!to.meta.public && !auth.account) return '/login'
   if (auth.account && (to.meta.public || to.meta.role !== auth.account.role)) return auth.landing
 })

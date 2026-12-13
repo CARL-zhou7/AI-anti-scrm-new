@@ -30,6 +30,8 @@ public class VideoShare {
     private Instant activatedAt;
     @Column(name = "revoked_at", columnDefinition = "datetime(3)")
     private Instant revokedAt;
+    @Column(name = "expires_at", columnDefinition = "datetime(3)")
+    private Instant expiresAt;
 
     protected VideoShare() {}
 
@@ -52,6 +54,7 @@ public class VideoShare {
     public int getVideoRevision() { return videoRevision; }
     public ShareStatus getStatus() { return status; }
     public ShareCheck getShareCheck() { return shareCheck; }
+    public Instant getExpiresAt() { return expiresAt; }
 
     public void activate(int checkedRevision, Instant now) {
         this.status = ShareStatus.ACTIVE;
