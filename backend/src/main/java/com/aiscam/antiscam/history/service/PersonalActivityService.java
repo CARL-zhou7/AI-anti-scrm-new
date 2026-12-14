@@ -26,26 +26,28 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PersonalActivityService {
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Activity(Kind kind, String targetId, String title, Instant at, String mode, int contractVersion) {}
+    public record Activity(Kind kind, String targetId, String title, Instant at, String mode, int contractVersion,
+            String status) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Page<T>(List<T> items, String nextCursor) {}
     public enum Kind { WATCH, REVERSE, REPORT, VIDEO, FAVORITE, FOOTPRINT, CONTRIBUTION, REVIEW }
 
     private static final String SESSION_LIST = """
-            SELECT s.id, 'WATCH' AS target_type, %s AS activity_at,
-              COALESCE(s.scenario_snapshot->>'$.name', '观看会话') AS title
+            SELECT s.id, s.mode AS target_type, %s AS activity_at,
+              COALESCE(s.scenario_snapshot->>'$.name', IF(s.mode = 'REVERSE', '反向演练', '观看会话')) AS title,
+              IF(s.mode = 'REVERSE', s.status, NULL) AS session_status
             FROM simulation_session s %s WHERE s.user_id = :owner AND s.deleted_at IS NULL
             """;
     private static final String VIDEO_LIST = """
             SELECT v.id, 'VIDEO' AS target_type, %s AS activity_at,
               CASE WHEN v.owner_id = :owner THEN COALESCE(s.scenario_snapshot->>'$.name', v.label)
-                ELSE v.label END AS title
+                ELSE v.label END AS title, NULL AS session_status
             FROM teaching_video v JOIN simulation_session s ON s.id = v.session_id AND s.user_id = v.owner_id
-            %s WHERE v.deleted_at IS NULL AND s.deleted_at IS NULL AND (%s)
+            %s WHERE v.deleted_at IS NULL AND s.deleted_at IS NULL AND s.mode = 'WATCH' AND (%s)
             """;
     private static final String WATCH_FOOTPRINT = SESSION_LIST.formatted("f.last_viewed_at", """
             JOIN view_footprint f ON f.target_id = s.id AND f.user_id = s.user_id AND f.target_kind = 'WATCH'
-            """);
+            """) + " AND s.mode = 'WATCH'";
     private static final String RECENT_FOOTPRINT = " AND f.last_viewed_at > TIMESTAMPADD(HOUR, -72, UTC_TIMESTAMP(3))";
     private static final String VIDEO_FOOTPRINT = VIDEO_LIST.formatted("f.last_viewed_at", """
             JOIN view_footprint f ON f.target_id = v.id AND f.user_id = :owner AND f.target_kind = 'VIDEO'
@@ -59,7 +61,7 @@ public class PersonalActivityService {
             SELECT v.id, 'VIDEO' AS target_type, v.deleted_at AS activity_at, v.purge_at
             FROM teaching_video v JOIN simulation_session s ON s.id = v.session_id AND s.user_id = v.owner_id
             WHERE v.owner_id = :owner AND v.deleted_at IS NOT NULL AND v.purge_at > UTC_TIMESTAMP(3)
-              AND v.deletion_batch IS NOT NULL AND s.deleted_at IS NULL
+              AND v.deletion_batch IS NOT NULL AND s.deleted_at IS NULL AND s.mode = 'WATCH'
             """;
 
     private final SignedCursor cursors = new SignedCursor();
@@ -73,7 +75,7 @@ public class PersonalActivityService {
 
     public Page<Activity> list(long owner, Kind kind, String cursor, int limit) {
         String sql = switch (kind) {
-            case WATCH -> SESSION_LIST.formatted("s.started_at", "");
+            case WATCH, REVERSE -> SESSION_LIST.formatted("s.started_at", "") + " AND s.mode = :mode";
             case REPORT -> SESSION_LIST.formatted("r.updated_at", "JOIN simulation_report r ON r.session_id = s.id");
             case VIDEO -> VIDEO_LIST.formatted("v.created_at", "", "v.owner_id = :owner");
             case FAVORITE -> VIDEO_LIST.formatted("f.created_at", """
@@ -81,15 +83,17 @@ public class PersonalActivityService {
                     LEFT JOIN video_share sh ON sh.id = f.share_id
                     """, "v.owner_id = :owner OR " + LIVE_SHARE);
             case FOOTPRINT -> WATCH_FOOTPRINT + RECENT_FOOTPRINT + " UNION ALL " + VIDEO_FOOTPRINT + RECENT_FOOTPRINT;
-            case REVERSE, CONTRIBUTION, REVIEW -> null;
+            case CONTRIBUTION, REVIEW -> null;
         };
         var query = pageQuery(owner, kind.name(), cursor, limit);
+        if (kind == Kind.WATCH || kind == Kind.REVERSE) query.addValue("mode", kind.name());
         if (sql == null) return new Page<>(List.of(), null);
         return page(owner, kind.name(), sql, query, limit, (rs, row) -> {
-            boolean watch = "WATCH".equals(rs.getString("target_type"));
+            String type = rs.getString("target_type");
             return new Activity(kind, rs.getString("id"), rs.getString("title"), time(rs, "activity_at"),
-                    watch ? "WATCH" : null, watch ? 3 : 4);
-        }, item -> new Key(item.at(), item.targetId(), item.mode() == null ? "VIDEO" : "WATCH"));
+                    "VIDEO".equals(type) ? null : type, "WATCH".equals(type) ? 3 : 4,
+                    rs.getString("session_status"));
+        }, item -> new Key(item.at(), item.targetId(), item.mode() == null ? "VIDEO" : item.mode()));
     }
 
     public Page<Trash> trash(long owner, PersonalAssetLifecycle.Kind kind,
@@ -141,7 +145,8 @@ public class PersonalActivityService {
     public HistoryDetail openWatch(long owner, String id) {
         var args = new MapSqlParameterSource("owner", owner).addValue("id", PageQuery.id(id));
         if (jdbc.queryForList("""
-                SELECT id FROM simulation_session WHERE user_id = :owner AND id = :id AND deleted_at IS NULL FOR UPDATE
+                SELECT id FROM simulation_session WHERE user_id = :owner AND id = :id AND deleted_at IS NULL
+                  AND mode = 'WATCH' FOR UPDATE
                 """, args).isEmpty()) throw ApiException.notFound();
         var detail = history.detail(owner, id, false);
         jdbc.update("""

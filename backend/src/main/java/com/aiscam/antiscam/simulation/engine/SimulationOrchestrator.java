@@ -107,6 +107,7 @@ public class SimulationOrchestrator implements SimulationSignals {
         boolean fundsV2;
         boolean waitingV1;
         boolean adminTest;
+        boolean reverse;
         String scammerVoice, victimVoice;
         final Map<Integer, CompletableFuture<PreparedLine>> scammer = new ConcurrentHashMap<>();
         final Map<Integer, String> scammerGuidance = new ConcurrentHashMap<>();
@@ -134,7 +135,7 @@ public class SimulationOrchestrator implements SimulationSignals {
             Live live = load(session);
             lives.put(sessionId, live);
             scheduleDeadline(live, session);
-            prepareScammer(live, 1, List.of());
+            if (!live.reverse) prepareScammer(live, 1, List.of());
         });
     }
 
@@ -232,6 +233,10 @@ public class SimulationOrchestrator implements SimulationSignals {
 
     private void recover(Live live, InterruptionCode failure) {
         if (live == null || !live.alive || live.recoveryScheduled) return;
+        if (live.reverse && failure != InterruptionCode.PERSISTENCE_FAILED) {
+            transitions.interrupt(live.id, failure);
+            return;
+        }
         live.recoveryScheduled = true;
         log.warn("Simulation {} temporarily unavailable ({}); retrying from saved phase", live.id, failure);
         scheduler.schedule(() -> lanes.run(live.id, () -> {
@@ -281,7 +286,9 @@ public class SimulationOrchestrator implements SimulationSignals {
         if (n == 0) return; // waiting for the opening receipt
         var round = rounds.findBySessionIdAndRoundNo(sessionId, n).orElseThrow();
         switch (round.getPhase()) {
+            case WAITING_USER_INPUT -> { /* Waiting for the owner's explicit submission. */ }
             case SCAMMER_GENERATING -> {
+                if (live.reverse) return;
                 var future = live.scammer.get(n);
                 if (future == null) { prepareScammer(live, n, dbLines(sessionId)); return; }
                 if (!future.isDone()) return;
@@ -297,8 +304,9 @@ public class SimulationOrchestrator implements SimulationSignals {
             }
             case SCAMMER_REVIEW -> { /* waiting for the administrator to continue, regenerate or edit */ }
             case SCAMMER_PRESENTING -> {
+                if (live.reverse && !live.scammer.containsKey(n)) prepareSavedAudio(live, round);
                 resumePending(live, round, SpeakerRole.SCAMMER, live.scammer.get(n));
-                if (!live.victim.containsKey(n)) startVictim(live, n);
+                if (!live.reverse && !live.victim.containsKey(n)) startVictim(live, n);
             }
             case VICTIM_GENERATING -> {
                 var future = live.victim.get(n);
@@ -347,7 +355,7 @@ public class SimulationOrchestrator implements SimulationSignals {
                     return;
                 }
                 Instant now = clock.instant();
-                if (live.scene.trustV3() && n < com.aiscam.antiscam.simulation.rules.SimulationRuleset.maxRounds(session)) {
+                if (!live.reverse && live.scene.trustV3() && n < com.aiscam.antiscam.simulation.rules.SimulationRuleset.maxRounds(session)) {
                     prepareScammer(live, n + 1, dbLines(sessionId));
                 }
                 if (round.getReadingUntil() != null && round.getReadingUntil().isAfter(now)) {
@@ -402,7 +410,7 @@ public class SimulationOrchestrator implements SimulationSignals {
             return false;
         }
         if (messageId == null) return false;
-        if (role == SpeakerRole.VICTIM && live.scene.trustV3() && !live.analysis.containsKey(n)) {
+        if (!live.reverse && role == SpeakerRole.VICTIM && live.scene.trustV3() && !live.analysis.containsKey(n)) {
             var analysis = new CompletableFuture<PreparedAnalysis>();
             live.analysis.put(n, analysis);
             analysis.whenComplete((result, error) -> changed(live.id));
@@ -424,6 +432,17 @@ public class SimulationOrchestrator implements SimulationSignals {
         return transitions.markPresenting(live.id, messageId);
     }
 
+    private void prepareSavedAudio(Live live, SimulationRound round) {
+        var saved = messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.SCAMMER).orElseThrow();
+        if (saved.getPresentationStatus() != PresentationStatus.PENDING) return;
+        var prepared = CompletableFuture.supplyAsync(() -> new PreparedLine(saved.getContent(), null, null,
+                synthesize(live, live.scammerVoice, new ToneHint(Speed.NORMAL, "自然"), saved.getContent()),
+                null, null, List.of()), io)
+                .exceptionally(error -> PreparedLine.failed(InterruptionCode.TTS_FAILED));
+        live.scammer.put(round.getRoundNo(), prepared);
+        prepared.whenComplete((result, error) -> changed(live.id));
+    }
+
     /** A message saved but not yet PRESENTING (e.g. paused in between): finish the media step. */
     private void resumePending(Live live, SimulationRound round, SpeakerRole role, CompletableFuture<PreparedLine> future) {
         var message = messages.findByRoundIdAndSpeakerRole(round.getId(), role).orElse(null);
@@ -436,6 +455,7 @@ public class SimulationOrchestrator implements SimulationSignals {
     // ------------------------------------------------------------------ preparation area
 
     private void prepareScammer(Live live, int n, List<DialogueLine> history) {
+        if (live.reverse) return;
         if (n > com.aiscam.antiscam.simulation.rules.SimulationRuleset.maxRounds(requireSession(live.id))
                 || live.scammer.containsKey(n)) return;
         var future = CompletableFuture.supplyAsync(() -> {
@@ -490,6 +510,16 @@ public class SimulationOrchestrator implements SimulationSignals {
                         completeAnalysis(analysisFuture, new PreparedAnalysis(null, InterruptionCode.ANALYSIS_FAILED));
                         return;
                     }
+                }
+                if (live.reverse) {
+                    boolean preparing = n > 1 && rounds.findBySessionIdAndRoundNo(live.id, n - 1)
+                            .map(r -> r.getReverseEnding() == ReverseEnding.PRE_CLOSE).orElse(false);
+                    var reply = retry(live, ignored -> runner.reverseVictim(live.scene, saved, n, preparing,
+                            remaining(live), live.nextAttempt(AgentRole.VICTIM, n)));
+                    var turn = reply.turn();
+                    victimFuture.complete(new PreparedLine(turn.line(), turn.action(), reply.ending().name(),
+                            synthesize(live, live.victimVoice, turn.tone(), turn.line()), null, null, turn.fundActions()));
+                    return;
                 }
                 if (live.waitingV1) waiting.beforeVictim(live.id,n);
                 prepareVictim(live, n, history, scammerLine, prior, victimFuture, analysisFuture);
@@ -664,7 +694,9 @@ public class SimulationOrchestrator implements SimulationSignals {
         var future = live.analysis.get(n);
         io.execute(() -> {
             var events = live.scene.trustV3() ? CompletableFuture.supplyAsync(() ->
-                    retry(live, feedback -> runner.event(live.scene, dbLines(live.id), n, remaining(live),
+                    retry(live, feedback -> live.reverse
+                            ? runner.reverseEvents(live.scene, dbLines(live.id), n, remaining(live), live.nextAttempt(AgentRole.EVENT, n))
+                            : runner.event(live.scene, dbLines(live.id), n, remaining(live),
                             live.nextAttempt(AgentRole.EVENT, n), transitions.fundsContext(live.id),
                             trustEvents.priorEventFacts(live.id, n)
                                     + (live.waitingV1 ? "\n" + waiting.facts(live.id, false, true) : ""), feedback)), io)
@@ -672,6 +704,7 @@ public class SimulationOrchestrator implements SimulationSignals {
             try {
                 var judgement = retry(live, feedback -> {
                     live.finalAnalysisCalls.get(n).incrementAndGet();
+                    if (live.reverse) return reverseNarration(live, n);
                     return runner.narrator(live.scene, dbLines(live.id), n, priorFacts(live.id, n),
                             remaining(live), live.nextAttempt(AgentRole.NARRATOR, n), transitions.fundsContext(live.id), claimed(live, n),
                             false, List.of(), live.waitingV1 ? waiting.facts(live.id,false,true) : "", feedback);
@@ -684,6 +717,17 @@ public class SimulationOrchestrator implements SimulationSignals {
                 events.cancel(true);
             }
         });
+    }
+
+    private ValidatedJudgement reverseNarration(Live live, int roundNo) {
+        var round = rounds.findBySessionIdAndRoundNo(live.id, roundNo).orElseThrow();
+        String reply = messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.VICTIM).orElseThrow().getContent();
+        String lesson = com.aiscam.antiscam.simulation.service.ReverseEducation.lesson(roundNo, round.getReverseEnding(), reply);
+        String observation = com.aiscam.antiscam.simulation.service.ReverseEducation.observation(live.scene.scenarioCode());
+        var judgement = new com.aiscam.antiscam.agent.AgentModels.NarratorJudgement("防范观察", lesson, observation,
+                "独立判断", 0, "模拟事实", false, false, false,
+                List.of(), null, null, false, null);
+        return new ValidatedJudgement(judgement, List.of());
     }
 
     private static List<DialogueLine> withVictim(List<DialogueLine> history, DialogueLine scammerLine, int n, VictimTurn v) {
@@ -754,15 +798,24 @@ public class SimulationOrchestrator implements SimulationSignals {
         }
         var scenario = snapshots.read(session.getScenarioSnapshot());
         var scammer = snapshots.read(session.getScammerSnapshot());
+        String scriptKey = scammer.path("name").asText();
         live.scene = new AgentScene(ScenarioCode.valueOf(scenario.path("scenario_code").asText()), scenario.path("name").asText(),
                 scenario.path("description").asText(), snapshots.scammerText(session.getScammerSnapshot()),
-                trustV1 ? snapshots.victimVisibleText(session.getVictimSnapshot()) : snapshots.victimText(session.getVictimSnapshot()), scammer.path("name").asText(),
+                trustV1 ? snapshots.victimVisibleText(session.getVictimSnapshot()) : snapshots.victimText(session.getVictimSnapshot()), scriptKey,
                 templates.get(session.getScammerPromptId()), templates.get(session.getVictimPromptId()),
                 templates.get(session.getNarratorPromptId()), trustV1 ? snapshots.scammerVisibleText(session.getVictimSnapshot()) : snapshots.victimPublicText(session.getVictimSnapshot()),
                 java.util.Set.of("PRD-V3.3", "PRD-V3.4", "PRD-V3.5").contains(snapshots.read(session.getRuntimeSnapshot()).path("ruleset_version").asText()),
                 trustV1 ? templates.get(session.getEventPromptId()) : null, trustV1, ConfigurationSnapshots.trustV2(session),
                 ConfigurationSnapshots.trustV3(session), snapshots.sceneRuleText(session.getSceneRuleSnapshot()));
-        live.waitingV1 = "waiting-v1".equals(snapshots.read(session.getRuntimeSnapshot()).path("waiting_ruleset_version").asText());
+        live.reverse = session.isReverse();
+        if (live.reverse) {
+            var code = live.scene.scenarioCode();
+            var publicScene = com.aiscam.antiscam.simulation.service.ReverseEducation.scenario("", code);
+            live.scene = new AgentScene(code, publicScene.name(), publicScene.description(), "", "",
+                    scammer.path("name").asText(), null, null, null, "", true,
+                    templates.get(session.getEventPromptId()), true, true, true);
+        }
+        live.waitingV1 = !live.reverse && "waiting-v1".equals(snapshots.read(session.getRuntimeSnapshot()).path("waiting_ruleset_version").asText());
         live.adminTest = session.isAdminTest();
         live.fundsV2 = java.util.Set.of("funds-v2", "funds-v3").contains(snapshots.read(session.getRuntimeSnapshot()).path("fund_ruleset_version").asText());
         var media = snapshots.read(session.getRuntimeSnapshot()).path("media_config");

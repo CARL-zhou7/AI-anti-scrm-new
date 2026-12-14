@@ -48,6 +48,8 @@ public final class AgentModels {
 
     public record VictimTurn(String line, String action, String psychology, ToneHint tone, List<FundAction> fundActions) {}
 
+    public record ReverseVictimTurn(VictimTurn turn, com.aiscam.antiscam.simulation.domain.ReverseEnding ending) {}
+
     public record RoundAnalysis(int roundNo, String analysis) {}
 
     public sealed interface ReportData permits ReportContent, ReportContentV2, ReportContentV3, ReportContentV4 {
@@ -83,7 +85,9 @@ public final class AgentModels {
      * {@code finalTrustScore} are always injected from the saved session, never taken from the model; both are null
      * for a user exit.
      */
-    public record ReportContentV4(int contentSchemaVersion, ReportResult result, String winning,
+    public record ReportContentV4(int contentSchemaVersion,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) ReportResult result,
+            String winning,
             Integer finalTrustScore, String summary, List<ReportKeyNode> keyNodes, List<String> preventionAdvice,
             ReportFundsSummaryV3 fundsSummary) implements ReportData {}
 

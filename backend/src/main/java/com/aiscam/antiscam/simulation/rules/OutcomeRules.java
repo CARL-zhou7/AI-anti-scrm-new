@@ -18,11 +18,15 @@ public final class OutcomeRules {
      */
     public static Decision decideV35(int roundNo, int finalScore, int actualLossYuan) {
         if (roundNo < MAX_ROUNDS_V35) return null;
+        return settledV35(finalScore, actualLossYuan, "第15轮结束");
+    }
+
+    public static Decision settledV35(int finalScore, int actualLossYuan, String ending) {
         if (finalScore >= V35_WIN_SCORE || actualLossYuan > 0) {
-            return new Decision(OutcomeCode.SCAMMER_WIN, "第15轮结束：最终受骗倾向分" + finalScore + "，实际净损失"
+            return new Decision(OutcomeCode.SCAMMER_WIN, ending + "：最终受骗倾向分" + finalScore + "，实际净损失"
                     + actualLossYuan + "元，判定骗子胜", null);
         }
-        return new Decision(OutcomeCode.VICTIM_WIN, "第15轮结束：最终受骗倾向分" + finalScore + "，实际净损失"
+        return new Decision(OutcomeCode.VICTIM_WIN, ending + "：最终受骗倾向分" + finalScore + "，实际净损失"
                 + actualLossYuan + "元，判定受害者胜", null);
     }
 

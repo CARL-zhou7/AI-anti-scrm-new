@@ -14,13 +14,17 @@ import org.junit.jupiter.api.Test;
 
 class SimulationReviewStartTest {
     @Test
-    void bothLoginRolesStartWithRoundReviewDuringPrivateTesting() {
+    void onlyAdministratorsStartWatchWithRoundReview() {
         var transitions = mock(SimulationTransitions.class);
         var now = Instant.parse("2026-10-29T00:00:00Z");
         var service = new SimulationService(transitions, null, null, null, null, null, Clock.fixed(now, ZoneOffset.UTC));
         service.markRecovered();
         var request = new StartRequest("00000000-0000-4000-8000-000000000001", "1", "2", "3", null);
-        for (var role : UserRole.values()) service.start(7, role, "http", request);
-        verify(transitions, times(UserRole.values().length)).start(7, "http", request, 1, 2, 3, now, InterventionMode.ADMIN_TEST);
+        service.start(7, UserRole.USER, "http", request);
+        service.start(7, UserRole.USER, "http", request, true);
+        service.start(7, UserRole.ADMIN, "http", request, true);
+        verify(transitions).start(7, "http", request, 1, 2, 3, now, InterventionMode.NONE, false);
+        verify(transitions).start(7, "http", request, 1, 2, 3, now, InterventionMode.NONE, true);
+        verify(transitions).start(7, "http", request, 1, 2, 3, now, InterventionMode.ADMIN_TEST, false);
     }
 }

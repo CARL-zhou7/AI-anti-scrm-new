@@ -52,6 +52,15 @@ public class SimulationReport {
         return report;
     }
 
+    public static SimulationReport completedReverse(long sessionId, Instant now, String content) {
+        var report = pending(sessionId, now, 4);
+        report.claim(java.util.UUID.randomUUID().toString(), now, now.plusSeconds(1));
+        report.status = ReportStatus.SUCCEEDED;
+        report.finishedAt = now;
+        report.contentJson = content;
+        return report;
+    }
+
     public int getContentSchemaVersion() { return contentSchemaVersion; }
 
     public long getSessionId() { return sessionId; }

@@ -91,6 +91,7 @@ public class VideoService {
         SimulationSession session = sessions.lockById(sessionId)
                 .filter(value -> value.getUserId() == userId && !value.isDeleted())
                 .orElseThrow(ApiException::notFound);
+        if (session.isReverse()) throw new ApiException(409, "MODE_CONFLICT", "反向演绎不支持视频导出");
         if (session.getStatus() != SimulationStatus.FINISHED) {
             throw new ApiException(409, "STATE_CONFLICT", session.getStatus() == SimulationStatus.RUNNING
                     ? "演练尚未结束，暂时不能生成视频" : "只有完整结束的演练才能生成视频");
@@ -334,7 +335,8 @@ public class VideoService {
 
     private boolean parentVisible(TeachingVideo video) {
         return sessions.findById(video.getSessionId())
-                .filter(session -> !session.isDeleted() && session.getUserId() == video.getOwnerId()).isPresent();
+                .filter(session -> !session.isDeleted() && !session.isReverse()
+                        && session.getUserId() == video.getOwnerId()).isPresent();
     }
 
     private VideoResult result(TeachingVideo video) {

@@ -1,7 +1,8 @@
 /** What the director needs from a playing line; implemented by HTMLAudioElement below and by fakes in tests. */
 export interface AudioLike {
   play(): Promise<void>
-  recover(): Promise<void>
+  recover(positionMs?: number): Promise<void>
+  readonly decodeFailed?: boolean
   pause(): void
   readonly currentMs: number
   readonly ended: boolean
@@ -22,15 +23,15 @@ export function createAudioTrack(url: string, muted: boolean): AudioLike {
   el.src = url
   return {
     play: () => el.play(),
-    recover: async () => {
-      const position = el.currentTime
+    recover: async (positionMs = el.currentTime * 1000) => {
       el.load()
-      el.currentTime = position
+      el.currentTime = positionMs / 1000
       return el.play()
     },
     pause: () => el.pause(),
     get currentMs() { return el.currentTime * 1000 },
     get ended() { return el.ended },
+    get decodeFailed() { return el.error?.code === 3 },
     get muted() { return el.muted },
     set muted(value: boolean) { el.muted = value },
     onEnded: cb => { el.onended = cb },

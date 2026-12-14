@@ -27,6 +27,7 @@ public final class SimulationRuleset {
     }
 
     public static int maxRounds(SimulationSession session) {
+        if (session.isReverse()) return com.aiscam.antiscam.simulation.domain.ReverseEnding.MAX_ROUNDS;
         return isV35(session) ? MAX_ROUNDS_V35 : MAX_ROUNDS_V34;
     }
 

@@ -83,7 +83,7 @@ class SubmissionMySqlIT {
             var migration = Flyway.configure().dataSource(blank.getJdbcUrl(), blank.getUsername(), blank.getPassword()).load();
             migration.migrate();
             migration.validate();
-            assertEquals("71", migration.info().current().getVersion().getVersion());
+            assertEquals("72", migration.info().current().getVersion().getVersion());
         }
     }
 
@@ -98,7 +98,7 @@ class SubmissionMySqlIT {
     @Test
     void upgradeRaceOwnershipReplayAndAtomicity() throws Exception {
         flyway.validate();
-        assertEquals("71", flyway.info().current().getVersion().getVersion());
+        assertEquals("72", flyway.info().current().getVersion().getVersion());
         assertEquals("ACTIVE", membership.current(7).status());
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM volunteer_membership WHERE row_version=1", Integer.class));
         var initial = input(null).put("reportedAmountYuan", 4294967295L);

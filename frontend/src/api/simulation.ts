@@ -2,8 +2,11 @@ import { apiUrl, http, postKeepalive } from './http'
 import { csrf } from './csrf'
 import type {
   EffectResult, ExitReason, PresentationReceipt, SimulationEventEnvelope, SimulationState, StartRequest, TimingSample,
-  InterventionState, DraftRequest, AdoptRequest,
+  InterventionState, DraftRequest, AdoptRequest, ReverseCatalog, ReverseInputRequest,
 } from './types'
+
+const v4Headers = { 'X-Contract-Version': '4' }
+const reverseTimeout = () => AbortSignal.timeout(10_000)
 
 const EVENT_TYPES = ['session.started', 'round.started', 'message.saved', 'analysis.saved', 'round.reading', 'session.finished',
   'session.interrupted', 'session.state', 'session.paused', 'session.resumed', 'report.updated',
@@ -12,14 +15,26 @@ const EVENT_TYPES = ['session.started', 'round.started', 'message.saved', 'analy
 /** The only entry point for simulation requests; components never call fetch/EventSource directly. */
 export const simulationApi = {
   timingSample: () => http.get<TimingSample>('/timing/samples'),
-  start: (body: StartRequest) => http.post<SimulationState>('/simulations', body),
-  state: (id: string) => http.get<SimulationState>('/simulations/' + encodeURIComponent(id)),
-  presentOpening: (id: string, body: PresentationReceipt) =>
-    http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/opening/presented`, body),
-  presentMessage: (id: string, messageId: string, body: PresentationReceipt) =>
-    http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/presentation`, body),
-  presentAnalysis: (id: string, roundNo: number, body: PresentationReceipt) =>
-    http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/rounds/${roundNo}/analysis/presented`, body),
+  start: (body: StartRequest) => http.post<SimulationState>('/simulations', body, v4Headers),
+  reverseCatalog: () => http.get<ReverseCatalog>('/simulations/reverse/catalog'),
+  submitReverse: (id: string, body: ReverseInputRequest) =>
+    http.post<{ inputId: string; roundNo: number }>(`/simulations/${encodeURIComponent(id)}/inputs`, body, v4Headers),
+  reverseTyping: (id: string, roundNo: number) =>
+    http.post<void>(`/simulations/${encodeURIComponent(id)}/inputs/typing`, { roundNo }, v4Headers),
+  reverseHint: (id: string, roundNo: number, presented = false) =>
+    http.post<{ text: string | null }>(`/simulations/${encodeURIComponent(id)}/inputs/hint`, { roundNo, presented },
+      v4Headers, reverseTimeout()),
+  state: (id: string, reverse = false) => http.get<SimulationState>('/simulations/' + encodeURIComponent(id),
+    reverse ? reverseTimeout() : undefined),
+  presentOpening: (id: string, body: PresentationReceipt, reverse = false) =>
+    http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/opening/presented`, body, undefined,
+      reverse ? reverseTimeout() : undefined),
+  presentMessage: (id: string, messageId: string, body: PresentationReceipt, reverse = false) =>
+    http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/presentation`, body,
+      undefined, reverse ? reverseTimeout() : undefined),
+  presentAnalysis: (id: string, roundNo: number, body: PresentationReceipt, reverse = false) =>
+    http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/rounds/${roundNo}/analysis/presented`, body, undefined,
+      reverse ? reverseTimeout() : undefined),
   pause: (id: string) => http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/pause`),
   resume: (id: string) => http.post<EffectResult>(`/simulations/${encodeURIComponent(id)}/resume`),
   intervention: (id: string) =>

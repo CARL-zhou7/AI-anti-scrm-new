@@ -13,6 +13,8 @@ import MyCasesView from '../views/MyCasesView.vue'
 import SubmitCaseView from '../views/SubmitCaseView.vue'
 import CaseDetailView from '../views/CaseDetailView.vue'
 import ReviseCaseView from '../views/ReviseCaseView.vue'
+import ExperienceModeView from '../views/ExperienceModeView.vue'
+import ReverseConfigurationView from '../views/ReverseConfigurationView.vue'
 import ConfigurationView from '../views/ConfigurationView.vue'
 import SimulationView from '../views/SimulationView.vue'
 import ReportView from '../views/ReportView.vue'
@@ -38,7 +40,9 @@ const router = createRouter({
     { path: '/register/practice', component: RegistrationPracticeView, meta: { title: '注册学习账号', public: true, depth: 1 } },
     { path: '/register/practice/result', component: RegistrationPracticeView, props: { revealed: true }, meta: { title: '反诈练习结果', public: true, depth: 2 } },
     { path: '/home', component: HomeView, meta: { title: '首页', role: 'USER' } },
-    { path: '/configuration', component: ConfigurationView, meta: { title: '开始体验', role: 'USER' } },
+    { path: '/configuration', component: ExperienceModeView, meta: { title: '开始体验', role: 'USER' } },
+    { path: '/configuration/watch', component: ConfigurationView, meta: { title: '观看演绎', role: 'USER', depth: 1 } },
+    { path: '/configuration/reverse', component: ReverseConfigurationView, meta: { title: 'AI反向演绎', role: 'USER', depth: 1 } },
     { path: '/simulation', component: SimulationView, meta: { title: '情景演绎', role: 'USER', fullscreen: true } },
     { path: '/simulations/:id/report', component: ReportView, meta: { title: '分析复盘', role: 'USER', depth: 2 } },
     { path: '/history', component: HistoryView, meta: { title: '个人历史', role: 'USER' } },

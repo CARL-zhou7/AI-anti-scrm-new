@@ -69,10 +69,11 @@ public class WatchFinalCutSnapshotProvider implements FinalCutSnapshotProvider {
 
     @Override public String mode() { return "WATCH"; }
 
-    @Override public boolean supports(SimulationSession session) { return true; }
+    @Override public boolean supports(SimulationSession session) { return !session.isReverse(); }
 
     @Override
     public FinalCutSnapshot snapshot(SimulationSession session, VideoKind kind) {
+        if (!supports(session)) throw new IllegalArgumentException("Only WATCH sessions support this snapshot");
         var names = configurations.names(session.getScenarioSnapshot(), session.getScammerSnapshot(), session.getVictimSnapshot());
         var voices = voices(session);
         var lines = selectedLines(session).stream()

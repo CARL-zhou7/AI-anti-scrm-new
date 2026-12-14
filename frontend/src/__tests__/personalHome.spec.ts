@@ -164,12 +164,63 @@ it('records a new video opening but rechecks access without recording on account
     await router.push('/share/test-token')
     await flushPromises()
     expect(visitShare).toHaveBeenCalledExactlyOnceWith('test-token')
-    expect(app.get('[data-testid=share-player]').exists()).toBe(true)
+    expect(app.find('[data-testid=share-player]').exists()).toBe(true)
     auth.account = { id: '7', username: '测试甲', role: 'USER' }
     await flushPromises()
     expect(viewShare).toHaveBeenCalledExactlyOnceWith('test-token')
     expect(visitShare).toHaveBeenCalledTimes(1)
     expect(app.get('[data-testid=share-error]').text()).toContain('已撤回')
+  } finally {
+    app.unmount()
+  }
+})
+
+it('links reverse records to their mode-specific routes and reserves video for WATCH', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const auth = useAuthStore()
+  auth.account = { id: '7', username: '测试甲', role: 'USER' }
+  auth.ready = true
+  vi.spyOn(membershipApi, 'mine').mockResolvedValue({ userId: '7', status: 'NONE', version: '0' })
+  const reverseActivity = { kind: 'REVERSE', mode: 'REVERSE', at: '2026-10-19T08:00:00Z', contractVersion: 4 } as const
+  const activity = vi.spyOn(personalHomeApi, 'activity').mockImplementation(async () => ({
+    items: auth.account?.id === '7' ? [
+      { ...reverseActivity, targetId: '21', title: '进行中的反向演练', status: 'RUNNING' },
+      { ...reverseActivity, targetId: '22', title: '无报告的反向演练', status: 'INTERRUPTED' },
+    ] : [],
+  }))
+  vi.spyOn(simulationApi, 'state').mockRejectedValue(new ApiError(404, 'NOT_FOUND', '无快照'))
+  const report = vi.spyOn(reportApi, 'view').mockImplementation(async id => id === '22' ? {
+    sessionId: id, simulationStatus: 'INTERRUPTED', mode: 'REVERSE', unavailableReason: 'NO_DIALOGUE',
+    report: null, riskSeries: [], outcome: null, content: null,
+  } : {
+    sessionId: id, simulationStatus: 'FINISHED', unavailableReason: null,
+    report: null, riskSeries: [], outcome: null, content: null,
+  })
+
+  await router.push('/me?kind=REVERSE')
+  const app = mount(App, { global: { plugins: [pinia, router] } })
+  try {
+    await flushPromises()
+    expect(activity).toHaveBeenCalledExactlyOnceWith('REVERSE', undefined)
+    expect(app.get('main a[href="/simulation?reverseSession=21"]').text()).toBe('进行中的反向演练')
+    expect(app.findAll('main button').filter(button => button.text() === '删除会话')).toHaveLength(1)
+    await app.get('main a[href="/simulations/22/report"]').trigger('click')
+    await flushPromises()
+    expect(report).toHaveBeenCalledWith('22')
+    expect(app.get('[data-testid=report-interrupted]').text()).toContain('尚无完整对话')
+    expect(app.find('[data-testid=video-generate]').exists()).toBe(false)
+
+    await router.push('/simulations/11/report')
+    await flushPromises()
+    expect(app.find('[data-testid=video-generate]').exists()).toBe(true)
+    await router.push('/me?kind=REVERSE')
+    await flushPromises()
+    auth.account = { id: '8', username: '测试乙', role: 'USER' }
+    await flushPromises()
+    expect(app.get('[data-testid=activity-empty]').text()).toBe('暂无反向演练记录')
+    expect(app.find('main a[href="/simulations/22/report"]').exists()).toBe(false)
   } finally {
     app.unmount()
   }

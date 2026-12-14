@@ -109,12 +109,29 @@ public final class AgentOutputParser {
     }
 
     public static VictimTurn victim(String raw) {
-        JsonNode n = roleObject(raw, "psychology", false);
+        return victim(roleObject(raw, "psychology", false));
+    }
+
+    public static AgentModels.ReverseVictimTurn reverseVictim(String raw) {
+        JsonNode n = roleObject(raw, "psychology", false, true);
+        try {
+            return new AgentModels.ReverseVictimTurn(victim(n), com.aiscam.antiscam.simulation.domain.ReverseEnding
+                    .valueOf(text(n, "ending", Category.DIALOGUE)));
+        } catch (IllegalArgumentException e) {
+            throw fail(Category.DIALOGUE, "invalid conversation disposition");
+        }
+    }
+
+    private static VictimTurn victim(JsonNode n) {
         return new VictimTurn(text(n, "line", Category.DIALOGUE), nullableText(n, "action", Category.DIALOGUE),
                 text(n, "psychology", Category.DIALOGUE), tone(n.get("tone")), fundActions(n));
     }
 
     private static JsonNode roleObject(String raw, String note, boolean scammer) {
+        return roleObject(raw, note, scammer, false);
+    }
+
+    private static JsonNode roleObject(String raw, String note, boolean scammer, boolean reverse) {
         JsonNode n;
         try {
             n = MAPPER.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -122,6 +139,7 @@ public final class AgentOutputParser {
         } catch (java.io.IOException e) { throw fail(Category.DIALOGUE, "output is not strict JSON"); }
         if (n == null || !n.isObject()) throw fail(Category.DIALOGUE, "object expected");
         var fields = new HashSet<>(Set.of("line", "action", note, "tone"));
+        if (reverse) fields.add("ending");
         if (n.has("fundActions")) fields.add("fundActions");
         if (scammer && n.has("claimedRefundYuan")) fields.add("claimedRefundYuan");
         // A misplaced null carries no reserve instruction; non-null values still fail the contract.

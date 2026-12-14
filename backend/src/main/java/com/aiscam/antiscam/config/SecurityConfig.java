@@ -72,7 +72,12 @@ public class SecurityConfig {
                         .requestMatchers("/anti.scam/v1/admin/**").hasRole("ADMIN")
                         // Personal history stays USER-only: the list and the detail view of the caller's own runs.
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/simulations",
-                                "/anti.scam/v1/simulations/*/detail").hasRole("USER")
+                                "/anti.scam/v1/simulations/*/detail",
+                                "/anti.scam/v1/simulations/reverse/catalog").hasRole("USER")
+                        .requestMatchers(org.springframework.http.HttpMethod.DELETE, "/anti.scam/v1/simulations/*",
+                                "/anti.scam/v1/videos/*").hasRole("USER")
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/anti.scam/v1/simulations/*/restore",
+                                "/anti.scam/v1/videos/*/restore").hasRole("USER")
                         // Private testing exposes round review to both roles; the service still checks ownership.
                         .requestMatchers("/anti.scam/v1/simulations/*/intervention",
                                 "/anti.scam/v1/simulations/*/intervention/**").hasAnyRole("USER", "ADMIN")

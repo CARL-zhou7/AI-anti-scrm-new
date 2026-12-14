@@ -111,7 +111,8 @@ public class PersonalVideoAccess {
     private VideoService.Published savedShare(long user, long id) {
         long share = jdbc.query("""
                 SELECT sh.id FROM teaching_video v
-                JOIN simulation_session s ON s.id = v.session_id AND s.user_id = v.owner_id AND s.deleted_at IS NULL
+                JOIN simulation_session s ON s.id = v.session_id AND s.user_id = v.owner_id
+                  AND s.deleted_at IS NULL AND s.mode = 'WATCH'
                 JOIN video_share sh ON sh.video_id = v.id
                 WHERE v.id = ? AND v.deleted_at IS NULL AND %s AND (
                   EXISTS(SELECT 1 FROM video_favorite f WHERE f.user_id = ? AND f.target_id = v.id AND f.share_id = sh.id)

@@ -53,6 +53,15 @@ class ReportEligibilityTest {
         }
         var technical=session("PRD-V3.4",3); technical.interrupt(InterruptionCode.ANALYSIS_FAILED,T);
         assertFalse(ReportEligibility.isEligible(technical,1));
+        var oldWatch = session("PRD-V3.5", 4);
+        oldWatch.interrupt(InterruptionCode.MEDIA_FAILED, T);
+        assertFalse(ReportEligibility.isEligible(oldWatch, 1));
+        var v4Watch = session("PRD-V3.5", 4);
+        ReflectionTestUtils.setField(v4Watch, "runtimeSnapshot",
+                "{\"ruleset_version\":\"PRD-V3.5\",\"watch_report_contract_version\":4}");
+        v4Watch.interrupt(InterruptionCode.MEDIA_FAILED, T);
+        assertFalse(ReportEligibility.isEligible(v4Watch, 0));
+        assertTrue(ReportEligibility.isEligible(v4Watch, 1));
         for (String rules : List.of("PRD-V3.2","PRD-V3.3","PRD-V3.4")) {
             var finished=session(rules,1); finished.finish(OutcomeCode.NOT_DEFRAUDED,"正式结果",null,T);
             assertTrue(ReportEligibility.isEligible(finished,0));

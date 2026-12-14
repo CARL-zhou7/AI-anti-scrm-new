@@ -7,7 +7,7 @@ import { adminApi } from '../api/admin'
 import { useAuthStore } from '../stores/auth'
 import { ApiError } from '../api/http'
 import { simulationApi } from '../api/simulation'
-import type { Configuration, InterventionRecord, InterventionState, ScammerDraft, ScammerProfilePayload, Scenario, SimulationState, StartRequest, VictimProfilePayload } from '../api/types'
+import type { Configuration, EffectResult, InterventionRecord, InterventionState, ScammerDraft, ScammerProfilePayload, Scenario, SimulationState, StartRequest, VictimProfilePayload } from '../api/types'
 import { preloadImages } from '../simulation/assetPreloader'
 import { stagePortrait } from '../simulation/stagePortrait'
 import { createAudioTrack } from '../simulation/audioTrack'
@@ -19,6 +19,7 @@ import SimulationStage from '../components/simulation/SimulationStage.vue'
 import NarrationPanel from '../components/simulation/NarrationPanel.vue'
 import SettingsOverlay from '../components/simulation/SettingsOverlay.vue'
 import TerminalNotice from '../components/simulation/TerminalNotice.vue'
+import ReverseTurnPanel from '../components/simulation/ReverseTurnPanel.vue'
 import MagicOrbPanel from '../components/simulation/MagicOrbPanel.vue'
 
 const LIVE_KEY = 'anti-scam.live-session'
@@ -30,6 +31,11 @@ const notice = ref(''), blockedAction = ref<'configuration' | 'home' | 'retry' |
 const preview = shallowRef<{ scenario: Scenario; scammer: ScammerProfilePayload; victim: VictimProfilePayload } | null>(null)
 const configuration = shallowRef<Configuration | null>(null)
 const view = reactive(PerformanceDirector.initialView())
+const reverseId = typeof route.query.reverseSession === 'string' && /^[1-9][0-9]{0,19}$/.test(route.query.reverseSession)
+  ? route.query.reverseSession : ''
+const reverseState = shallowRef<SimulationState>()
+const reverseActive = computed(() => reverseState.value?.currentRound?.phase === 'WAITING_USER_INPUT'
+  && reverseState.value.status === 'RUNNING' && !reverseState.value.paused && !view.frozen)
 const status = ref<SimulationState['status'] | null>(null)
 const settingsOpen = ref(false), settingsBusy = ref(false), settingsError = ref('')
 const stageMain = ref<HTMLElement>(), settingsButton = ref<HTMLButtonElement>()
@@ -52,6 +58,12 @@ let sessionId = ''
 let pendingStart: StartRequest | null = null
 let leaving = false
 let ticker: ReturnType<typeof setInterval> | null = null
+let reverseClock: { server: number; monotonic: number } | undefined
+const restore = shallowRef<SimulationState>()
+let reversePolling = false
+let stopped = false
+type ReceiptTarget = { kind: 'opening' } | { kind: 'message'; id: string } | { kind: 'analysis'; round: number }
+const pendingReverseReceipts = new Map<() => Promise<EffectResult>, { target: ReceiptTarget; version: string }>()
 
 const ids = computed(() => {
   const q = route.query
@@ -112,19 +124,34 @@ async function start() {
   }
   sessionId = state.sessionId
   try { sessionStorage.setItem(LIVE_KEY, sessionId) } catch { /* storage unavailable: refresh is still caught server-side */ }
+  enterStage(state)
+}
+
+function enterStage(state: SimulationState) {
+  sessionId = state.sessionId
+  if (reverseId) {
+    reverseState.value = state
+    synchronizeReverseClock(state)
+  }
   configuration.value = state.configuration
   intervention.value = state.intervention ?? null
   status.value = state.status
   director = new PerformanceDirector({
     receipts: {
-      opening: body => simulationApi.presentOpening(sessionId, body),
-      message: (id, body) => simulationApi.presentMessage(sessionId, id, body),
-      analysis: (round, body) => simulationApi.presentAnalysis(sessionId, round, body),
+      opening: body => reverseId
+        ? sendReverseReceipt({ kind: 'opening' }, () => simulationApi.presentOpening(sessionId, body, true))
+        : simulationApi.presentOpening(sessionId, body),
+      message: (id, body) => reverseId
+        ? sendReverseReceipt({ kind: 'message', id }, () => simulationApi.presentMessage(sessionId, id, body, true))
+        : simulationApi.presentMessage(sessionId, id, body),
+      analysis: (round, body) => reverseId
+        ? sendReverseReceipt({ kind: 'analysis', round }, () => simulationApi.presentAnalysis(sessionId, round, body, true))
+        : simulationApi.presentAnalysis(sessionId, round, body),
     },
     createAudio: (url, muted) => createAudioTrack(simulationApi.audioUrl(url), muted),
-    serverNow: () => Date.now(),
+    serverNow: () => reverseClock ? reverseClock.server + performance.now() - reverseClock.monotonic : Date.now(),
     monotonicNow: () => performance.now(),
-    checkState: () => simulationApi.state(sessionId),
+    checkState: () => reverseId ? simulationApi.state(sessionId, true) : simulationApi.state(sessionId),
     onReport: id => { leaving = true; clearLive(); void router.push(reportPath(id)) },
     onState: s => { status.value = s.status; inbox.observe(s.stateVersion); intervention.value = s.intervention ?? null },
   }, view)
@@ -133,8 +160,106 @@ async function start() {
   // Snapshot portraits may differ from the preloaded ones (edited meanwhile): load them now; the clock is already running.
   void preloadPortraits(c.scammer, c.victim)
     .catch(() => director?.openingFailed('AVATAR_LOAD_FAILED'))
-  director.begin(state)
-  openStream()
+  if (reverseId && state.paused) { settingsOpen.value = true; director.freeze() }
+  director.begin(state, !!reverseId)
+  if (!reverseId) openStream()
+}
+
+async function loadReverse() {
+  phase.value = 'loading'; notice.value = ''
+  try {
+    const state = await simulationApi.state(reverseId, true)
+    if (stopped) return
+    if (!state.reverse) { block('反向演绎记录不可用', 'configuration'); return }
+    if (state.status === 'FINISHED') {
+      leaving = true
+      await router.replace(reportPath(reverseId))
+      return
+    }
+    const stage = state.currentRound?.phase
+    if (state.status === 'RUNNING' && !state.paused && navigator.userActivation?.hasBeenActive === false
+        && (stage === 'SCAMMER_PRESENTING' || stage === 'VICTIM_GENERATING' || stage === 'VICTIM_PRESENTING')) {
+      restore.value = state
+      phase.value = 'ready'
+      return
+    }
+    enterStage(state)
+    if (state.status === 'INTERRUPTED') { settingsOpen.value = false; director?.terminate(state) }
+  } catch (cause) {
+    if (!stopped) block(message(cause), cause instanceof ApiError && cause.status === 404 ? 'configuration' : 'retry')
+  }
+}
+
+function synchronizeReverseClock(state: SimulationState) {
+  if (state.reverse?.serverTimeMs !== undefined)
+    reverseClock = { server: state.reverse.serverTimeMs, monotonic: performance.now() }
+}
+
+function continueRestoredStage() {
+  if (!restore.value) return
+  const state = restore.value
+  restore.value = undefined
+  enterStage(state)
+  void pollReverse()
+}
+
+function applyReverseState(state: SimulationState) {
+  const previous = reverseState.value
+  if (!previous || !state.reverse || stopped || BigInt(state.stateVersion) < BigInt(previous.stateVersion)) return
+  reverseState.value = state
+  synchronizeReverseClock(state)
+  if (state.status !== 'RUNNING' && settingsOpen.value) {
+    settingsOpen.value = false
+    director?.unfreeze(state)
+  }
+  if (state.stateVersion !== previous.stateVersion) director?.reconcile(state)
+}
+
+function stillAwaiting(target: ReceiptTarget, state: SimulationState) {
+  if (state.status !== 'RUNNING') return false
+  const round = state.currentRound
+  if (target.kind === 'opening') return state.currentRoundNo === 0
+  if (target.kind === 'analysis') return round?.roundNo === target.round && round.phase === 'ANALYSIS_PRESENTING'
+  return round?.messages.some(m => m.id === target.id && m.presentationStatus === 'PRESENTING') ?? false
+}
+
+async function sendReverseReceipt(target: ReceiptTarget, send: () => Promise<EffectResult>): Promise<EffectResult> {
+  const current = reverseState.value!
+  if (!stillAwaiting(target, current))
+    return { effect: current.status === 'RUNNING' ? 'ALREADY_APPLIED' : 'IGNORED_TERMINAL', state: current }
+  const version = current.stateVersion
+  try {
+    const result = await send()
+    applyReverseState(result.state)
+    return result
+  } catch (cause) {
+    if (!stopped && cause instanceof ApiError && (cause.status === 0 || cause.status >= 500
+      || (cause.status < 300 && cause.code === 'INVALID_RESPONSE')))
+      pendingReverseReceipts.set(send, { target, version })
+    throw cause
+  }
+}
+
+async function pollReverse() {
+  if (!reverseId || !reverseState.value || reverseState.value.status !== 'RUNNING' || reversePolling || stopped) return
+  reversePolling = true
+  const retries = [...pendingReverseReceipts]
+  try {
+    const state = await simulationApi.state(reverseId, true)
+    if (stopped || !state.reverse || BigInt(state.stateVersion) < BigInt(reverseState.value.stateVersion)) return
+    applyReverseState(state)
+    director?.recoverReverseAudio(state)
+    for (const [send, { target, version }] of retries) {
+      const current = reverseState.value
+      if (stopped || BigInt(state.stateVersion) < BigInt(version)) continue
+      if (!stillAwaiting(target, current)) pendingReverseReceipts.delete(send)
+      else if (!current.paused && !view.frozen) {
+        pendingReverseReceipts.delete(send)
+        await sendReverseReceipt(target, send).catch(() => undefined)
+      }
+    }
+  } catch { /* The next poll recovers the authoritative phase after a disconnect. */ }
+  finally { reversePolling = false }
 }
 
 async function sendStart(): Promise<SimulationState> {
@@ -231,6 +356,7 @@ async function openSettings() {  if (!director || settingsOpen.value || view.sta
   try {
     const r = await simulationApi.pause(sessionId)
     inbox.observe(r.state.stateVersion)
+    if (reverseId) applyReverseState(r.state)
     if (r.state.status === 'INTERRUPTED') { settingsOpen.value = false; director.terminate(r.state) }
   } catch (e) {
     // Unknown result: stay frozen and verify from the server.
@@ -246,6 +372,7 @@ async function resume() {
     const r = await simulationApi.resume(sessionId)
     inbox.observe(r.state.stateVersion)
     settingsOpen.value = false
+    if (reverseId) applyReverseState(r.state)
     if (r.state.status === 'INTERRUPTED') director.terminate(r.state)
     else director.unfreeze(r.state)
   } catch (e) { settingsError.value = message(e) }
@@ -258,7 +385,7 @@ async function exitRun() {
     const state = await simulationApi.exit(sessionId, 'NAVIGATION')
     settingsOpen.value = false
     if (state.status === 'FINISHED') { leaving = true; clearLive(); director?.stop(); await router.push(reportPath(sessionId)) }
-    else { clearLive(); director?.terminate(state) }
+    else { if (!reverseId) clearLive(); director?.terminate(state) }
   } catch (e) { settingsError.value = message(e) }
   finally { settingsBusy.value = false }
 }
@@ -268,9 +395,9 @@ function sceneDone() { director?.sceneDone() }
 function avatarFailed() { director?.openingFailed('AVATAR_LOAD_FAILED') }
 function toggleMute() { director?.setMuted(!view.muted) }
 
-function clearLive() { try { sessionStorage.removeItem(LIVE_KEY) } catch { /* ignore */ } }
+function clearLive() { if (reverseId) return; try { sessionStorage.removeItem(LIVE_KEY) } catch { /* ignore */ } }
 
-function onPageHide() { if (live.value && sessionId) simulationApi.exitKeepalive(sessionId, 'CLOSE') }
+function onPageHide() { if (!reverseId && live.value && sessionId) simulationApi.exitKeepalive(sessionId, 'CLOSE') }
 
 /** A marker left by this tab means the page was refreshed mid-run: exit it, never resume the performance. */
 async function handleRefresh(): Promise<boolean> {
@@ -289,7 +416,7 @@ async function handleRefresh(): Promise<boolean> {
 }
 
 onBeforeRouteLeave(async () => {
-  if (leaving || !live.value) return true
+  if (reverseId || leaving || !live.value) return true
   if (!window.confirm('离开将中断本次演绎，确定离开吗？')) return false
   try { await simulationApi.exit(sessionId, 'NAVIGATION') } catch { /* server converges on its own */ }
   clearLive()
@@ -299,12 +426,19 @@ onBeforeRouteLeave(async () => {
 onMounted(async () => {
   stageMain.value?.focus({ preventScroll: true })
   window.addEventListener('pagehide', onPageHide)
+  if (reverseId) {
+    await loadReverse()
+    if (!stopped) ticker = setInterval(() => { nowTick.value = performance.now(); void pollReverse() }, 650)
+    return
+  }
   ticker = setInterval(() => { nowTick.value = performance.now() }, 200)
   if (await handleRefresh()) return
   await load()
 })
 
 onBeforeUnmount(() => {
+  stopped = true
+  pendingReverseReceipts.clear()
   window.removeEventListener('pagehide', onPageHide)
   if (ticker) clearInterval(ticker)
   closeStream?.()
@@ -318,7 +452,7 @@ onBeforeUnmount(() => {
       <div class="sim-brand">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 22s7-3 7-9V5l-7-3-7 3v8c0 6 7 9 7 9Z"/><path d="m9 12 2 2 4-4"/></svg></span>
         <strong>知诈<small>AI 反诈情景推演</small></strong>
-        <span class="mode">{{ auth.account?.role === 'ADMIN' ? '管理员演示' : '情景演绎' }}</span>
+        <span class="mode">{{ auth.account?.role === 'ADMIN' ? '管理员演示' : reverseId ? 'AI反向演绎' : '情景演绎' }}</span>
       </div>
       <button v-if="phase === 'running' && view.stage !== 'TERMINAL'" ref="settingsButton" class="settings" data-testid="settings-button" aria-label="设置（暂停演绎）" @click="openSettings">
         暂停与设置
@@ -333,20 +467,21 @@ onBeforeUnmount(() => {
         </template>
         <p v-if="phase === 'loading'" class="gate-status motion-pending" role="status" data-testid="simulation-loading">正在准备场景动画与人物形象…</p>
         <p v-if="notice" class="gate-notice" role="alert" data-testid="simulation-notice">{{ notice }}</p>
-        <button v-if="phase === 'ready' || phase === 'starting'" class="start" data-testid="simulation-start" :disabled="phase === 'starting'" :aria-busy="phase === 'starting'" @click="start">
+        <button v-if="restore" class="start" @click="continueRestoredStage">继续播放演绎</button>
+        <button v-else-if="phase === 'ready' || phase === 'starting'" class="start" data-testid="simulation-start" :disabled="phase === 'starting'" :aria-busy="phase === 'starting'" @click="start">
           {{ phase === 'starting' ? '正在开始…' : '开始演绎' }}
         </button>
-        <p v-if="phase === 'ready'" class="gate-help">先介绍情景与人物，第一轮自动演绎。从第二轮起，点击解说框任意位置继续；点击紫色魔法球可修改待确认台词，或按方向重新生成话术和动作。</p>
-        <button v-if="blockedAction === 'retry'" class="start ghost" @click="load">重新加载</button>
-        <RouterLink v-else-if="blockedAction === 'configuration'" class="start ghost" to="/configuration">返回重新选择</RouterLink>
+        <p v-if="phase === 'ready' && !reverseId" class="gate-help">先介绍情景与人物，第一轮自动演绎。从第二轮起，点击解说框任意位置继续；点击紫色魔法球可修改待确认台词，或按方向重新生成话术和动作。</p>
+        <button v-if="blockedAction === 'retry'" class="start ghost" @click="reverseId ? loadReverse() : load()">重新加载</button>
+        <RouterLink v-else-if="blockedAction === 'configuration'" class="start ghost" :to="reverseId ? '/configuration/reverse' : '/configuration/watch'">返回重新选择</RouterLink>
         <RouterLink v-else-if="blockedAction === 'home'" class="start ghost" to="/home">返回首页</RouterLink>
       </section>
 
       <template v-else-if="configuration">
-        <OpeningScene v-if="view.stage === 'OPENING_SCENE'" :scenario="configuration.scenario" :frozen="view.frozen" :inert="settingsOpen" @done="sceneDone" />
+        <OpeningScene v-if="view.stage === 'OPENING_SCENE'" :scenario="configuration.scenario" :frozen="view.frozen" :reverse="!!reverseId" :inert="settingsOpen" @done="sceneDone" />
         <CharacterCards v-else-if="view.stage === 'OPENING_CARDS'" :scammer="configuration.scammer" :victim="configuration.victim" :frozen="view.frozen"
           :inert="settingsOpen" @avatar-error="avatarFailed" />
-        <div v-else class="play" :inert="settingsOpen || interrupted">
+        <div v-else class="play" :class="{ reverse: reverseId }" :inert="settingsOpen || interrupted">
           <header class="play-meta">
             <div>
               <h1 class="motion-scene motion-spotlight">{{ configuration.scenario.name }}</h1>
@@ -355,11 +490,15 @@ onBeforeUnmount(() => {
             <span v-if="view.stage === 'REVIEW' && intervention?.currentDraft" class="review-status">{{ regeneratingDraft ? '生成中' : orbEditing ? '编辑中' : '待确认' }}</span>
           </header>
           <SimulationStage class="play-stage" :configuration="configuration" :view="view" @media-error="avatarFailed" />
-          <p v-if="showWaiting" class="waiting motion-pending motion-spotlight" role="status" data-testid="waiting-hint">{{ view.stage === 'DEADLINE' ? '已达到时长上限，正在确认结果…' : view.bubbles.VICTIM?.done ? (view.narration?.roundNo === view.roundNo ? '正在准备下一轮对话…' : '正在生成本轮解说…') : '对方正在组织语言…' }}</p>
-          <NarrationPanel :narration="view.narration" :risk="view.risk" :awaiting-continue="view.stage === 'REVIEW' && !!intervention?.currentDraft"
+          <p v-if="showWaiting && !reverseActive" class="waiting motion-pending motion-spotlight" role="status" data-testid="waiting-hint">{{ view.stage === 'DEADLINE' ? '已达到时长上限，正在确认结果…' : view.bubbles.VICTIM?.done ? (view.narration?.roundNo === view.roundNo ? '正在准备下一轮对话…' : '正在生成本轮解说…') : '对方正在组织语言…' }}</p>
+          <NarrationPanel :reverse="!!reverseId" :narration="view.narration" :risk="view.risk" :awaiting-continue="view.stage === 'REVIEW' && !!intervention?.currentDraft"
             :disabled="orbBusy || !!regeneratingDraft || orbEditing || view.frozen"
             :disabled-hint="regeneratingDraft ? '请等待新草稿生成' : orbEditing ? '请先保存或取消修改' : undefined"
             :error="orbError" @continue="orbAction('continue')" />
+          <ReverseTurnPanel v-if="reverseId && reverseState && !interrupted" :session-id="reverseId"
+            :account-id="auth.account?.id ?? ''" :victim="configuration.victim" :round-no="reverseState.currentRoundNo"
+            :version="reverseState.stateVersion" :active="reverseActive"
+            :hint-delay-ms="reverseState.reverse?.hintDelayMs ?? null" @refresh="pollReverse" />
           <MagicOrbPanel v-if="intervention?.interventionMode === 'ADMIN_TEST' && view.stage !== 'TERMINAL'" :draft="intervention.currentDraft" :busy="orbBusy || !!regeneratingDraft || view.frozen" :regenerating="!!regeneratingDraft" :show-pending="auth.account?.role === 'ADMIN'" :error="orbError" :pending-records="pendingRecords" :pending-loading="pendingLoading"
             @editing-change="orbEditing = $event" @edit="c => orbAction('edit', c)" @cancel-edit="orbError = ''"
             @regenerate="g => orbAction('regenerate', g)" @open-pending="openPending" />
@@ -371,7 +510,7 @@ onBeforeUnmount(() => {
           @toggle-mute="toggleMute" @resume="resume" @exit="exitRun" />
       </Transition>
       <Transition name="stage-dialog">
-        <TerminalNotice v-if="view.stage === 'TERMINAL' && view.terminal?.status === 'INTERRUPTED'" :code="view.terminal.interruption?.code" :message="view.terminal.interruption?.message ?? '本次演绎已中断'" :report-session-id="view.terminal.report ? view.terminal.sessionId : undefined" :winner="view.terminal.winner ?? null" :final-trust-score="view.terminal.finalTrustScore ?? null" />
+        <TerminalNotice v-if="view.stage === 'TERMINAL' && view.terminal?.status === 'INTERRUPTED'" :code="view.terminal.interruption?.code" :message="view.terminal.interruption?.message ?? '本次演绎已中断'" :report-session-id="view.terminal.report ? view.terminal.sessionId : undefined" :reverse="!!reverseId" :winner="view.terminal.winner ?? null" :final-trust-score="view.terminal.finalTrustScore ?? null" />
       </Transition>
     </main>
   </div>
@@ -409,6 +548,9 @@ onBeforeUnmount(() => {
 .play-meta p { color:#bed3e5; font-size:14px; margin:4px 0 0; }
 .review-status { border-radius:3px; color:#70391f; background:#ffe0c7; white-space:nowrap; padding:4px 8px; font-size:14px; font-weight:700; }
 .play-stage { grid-column:1; grid-row:2; }
+.play.reverse { height:auto; grid-template-rows:auto minmax(300px,48dvh) auto auto auto; }
+.play.reverse > :deep(.reverse-turn) { grid-column:1/-1; grid-row:5; }
+@media(max-width:640px) { .play.reverse { grid-template-rows:auto minmax(280px,42dvh) auto auto auto; } }
 .play > :deep(.narration) { grid-column:1/-1; grid-row:3/5; }
 .waiting { grid-column:1; grid-row:2; z-index:2; align-self:center; justify-self:center; margin:0; padding:8px 14px; border-radius:4px; background:#0c1727ed; color:#e1eef8; font-size:14px; }
 @media(min-width:1001px) {
