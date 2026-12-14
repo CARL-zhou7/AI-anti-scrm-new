@@ -5,6 +5,7 @@ import { personalHomeApi } from '../api/personalHome'
 import { historyApi } from '../api/history'
 import { ApiError } from '../api/http'
 import type { HistoryDetail, FundFlow } from '../api/types'
+import { isNewDetailOpening } from '../utils/detailOpening'
 import { formatShanghai } from '../utils/time'
 import HistoryConfiguration from '../components/history/HistoryConfiguration.vue'
 import HistoryRounds from '../components/history/HistoryRounds.vue'
@@ -26,19 +27,19 @@ const statuses = { RUNNING: '进行中', FINISHED: '已结束', INTERRUPTED: '�
 const riskPoints = computed(() => detail.value?.rounds.flatMap(r => r.analysis ? [{ roundNo: r.roundNo, score: r.analysis.riskScore }] : []) ?? [])
 const purposes: Record<FundFlow['purpose'], string> = { INITIAL_PAYMENT: '首笔付款', ADDITIONAL_PAYMENT: '追加付款', INVESTMENT_PAYMENT: '投资款', EXTRA_FEE_PAYMENT: '额外费用', LOAN_TRANSFER: '借款转账', OTHER_PAYMENT: '其他付款', REFUND: '实际返款', REWARD: '独立报酬', RESERVE_RELEASE: '预留释放' }
 let version = 0
-async function load() {
+async function load(recordVisit = false) {
   const current = ++version
   loading.value = true; error.value = ''; detail.value = null
   deleting.value = false; deleteError.value = ''
   try {
-    const result = await historyApi.visit(String(route.params.id))
+    const result = await (recordVisit ? historyApi.visit : historyApi.detail)(String(route.params.id))
     if (current === version) detail.value = result
   } catch (cause) {
     if (current === version) error.value = cause instanceof ApiError && cause.status === 404 ? '记录不存在或不可访问'
       : cause instanceof Error ? cause.message : '历史详情加载失败，请重试'
   } finally { if (current === version) loading.value = false }
 }
-watch(() => route.params.id, () => { void load() }, { immediate: true })
+watch(() => route.params.id, () => { void load(isNewDetailOpening(route.path)) }, { immediate: true })
 // A different account must never keep showing the previous account's detail or video; reload for the new session.
 watch(accountId, (next, previous) => {
   if (next === previous) return
@@ -74,7 +75,7 @@ function showProfileDetails() {
       <RouterLink class="button button-light" to="/me">个人主页</RouterLink>
     </nav>
     <p v-if="loading" class="loading-state motion-pending" role="status" data-testid="history-detail-loading">正在读取历史详情…</p>
-    <section v-else-if="error" class="load-error" role="alert" data-testid="history-detail-error"><h1>{{ error }}</h1><button class="button button-primary" @click="load">重新读取</button></section>
+    <section v-else-if="error" class="load-error" role="alert" data-testid="history-detail-error"><h1>{{ error }}</h1><button class="button button-primary" @click="load(true)">重新读取</button></section>
     <template v-else-if="detail">
       <header class="configuration-section"><span class="eyebrow">历史记录 · {{ detail.status === 'INTERRUPTED' && detail.report ? '正常结束' : statuses[detail.status] }}</span><h1>{{ detail.configuration.scenario.name }}</h1><p>开始时间：{{ formatShanghai(detail.startedAt) }}（北京时间）</p><p v-if="detail.endedAt">结束时间：{{ formatShanghai(detail.endedAt) }}</p></header>
       <p v-if="detail.status === 'INTERRUPTED' && detail.report">{{ detail.interruption?.message }}；未形成受骗或识破结论。</p>

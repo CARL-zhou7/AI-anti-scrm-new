@@ -95,6 +95,67 @@ class PersonalActivityMySqlIT {
     }
 
     @Test
+    void footprintsUseLastOpeningWithin72HoursAndRequireCurrentAccess() {
+        var source = newDatabase();
+        Flyway.configure().dataSource(source).load().migrate();
+        var jdbc = new JdbcTemplate(source);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        var history = mock(HistoryService.class);
+        var detail = mock(HistoryDetail.class);
+        when(history.detail(701, "31", false)).thenReturn(detail);
+        var activity = new PersonalActivityService(new NamedParameterJdbcTemplate(source), history);
+        jdbc.update("""
+                INSERT INTO sys_user(id,username,password_hash,role) VALUES (701,'testA','fixture','USER'), (702,'testB','fixture','USER')
+                """);
+        insertSession(jdbc, 31, 701, "到期的观看");
+        insertSession(jdbc, 32, 701, "仍可访问的观看");
+        insertVideo(jdbc, 131, 31, "videos/31/r1/final.mp4");
+        jdbc.update("""
+                INSERT INTO video_share(id,video_id,token_hash,token_nonce,video_revision,status,share_check,created_at)
+                VALUES (201,131,UNHEX(SHA2('fixture-share',256)),UNHEX(MD5('fixture-share')),1,'ACTIVE','PASSED',UTC_TIMESTAMP(3))
+                """);
+        jdbc.update("""
+                INSERT INTO view_footprint(user_id,target_kind,target_id,last_viewed_at,share_id) VALUES
+                (701,'WATCH',31,'2026-12-10 12:00:00.000',NULL),
+                (701,'WATCH',32,'2026-12-10 12:00:00.001',NULL),
+                (702,'VIDEO',131,'2026-12-10 11:59:59.999',201)
+                """);
+
+        var now = Instant.parse("2026-12-13T12:00:00Z");
+        tx.executeWithoutResult(status -> {
+            jdbc.execute("SET timestamp = " + now.getEpochSecond());
+            assertEquals("32", activity.list(701, FOOTPRINT, null, 10).items().getFirst().targetId());
+            assertEquals(1, activity.list(701, FOOTPRINT, null, 10).items().size());
+            assertTrue(activity.list(702, FOOTPRINT, null, 10).items().isEmpty());
+            assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM view_footprint", Integer.class));
+            assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM simulation_session WHERE id IN (31,32)", Integer.class));
+            assertThrows(ApiException.class, () -> activity.openWatch(702, "31"));
+            activity.openWatch(701, "31");
+            var first = activity.list(701, FOOTPRINT, null, 1);
+            assertEquals("31", first.items().getFirst().targetId());
+            assertNotNull(first.nextCursor());
+            assertEquals("32", activity.list(701, FOOTPRINT, first.nextCursor(), 1).items().getFirst().targetId());
+            jdbc.execute("SET timestamp = " + now.plusSeconds(1).getEpochSecond());
+            activity.openWatch(701, "31");
+            var renewed = activity.list(701, FOOTPRINT, null, 1);
+            assertEquals("31", renewed.items().getFirst().targetId());
+            assertEquals(now.plusSeconds(1), renewed.items().getFirst().at());
+            var second = activity.list(701, FOOTPRINT, first.nextCursor(), 1);
+            assertNull(second.nextCursor());
+            assertTrue(second.items().isEmpty());
+        });
+
+        tx.executeWithoutResult(status -> {
+            jdbc.execute("SET timestamp = " + now.getEpochSecond());
+            jdbc.update("UPDATE view_footprint SET last_viewed_at=UTC_TIMESTAMP(3) WHERE user_id=702");
+            assertEquals("131", activity.list(702, FOOTPRINT, null, 10).items().getFirst().targetId());
+            jdbc.update("UPDATE video_share SET status='REVOKED', revoked_at=UTC_TIMESTAMP(3) WHERE id=201");
+            assertTrue(activity.list(702, FOOTPRINT, null, 10).items().isEmpty());
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM teaching_video WHERE id=131", Integer.class));
+        });
+    }
+
+    @Test
     void restoresOnlyTheMatchingBatchAndPurgesAtTheDeadline() {
         var source = newDatabase();
         var flyway = Flyway.configure().dataSource(source).load();

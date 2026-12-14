@@ -62,26 +62,42 @@ public class PersonalVideoAccess {
     }
 
     public Visit open(long user, String rawId) {
+        return videoDetail(user, rawId, true);
+    }
+
+    public Visit view(long user, String rawId) {
+        return videoDetail(user, rawId, false);
+    }
+
+    private Visit videoDetail(long user, String rawId, boolean recordOpening) {
         long id = PageQuery.id(rawId);
         var video = lockVisible(id);
         if (video.owner() == user) {
             var detail = videos.view(user, rawId);
             if ("SUCCEEDED".equals(video.status()) && !store.exists(video.objectRef())) throw ApiException.notFound();
-            recordVisit(user, id, null);
+            if (recordOpening) recordVisit(user, id, null);
             return new Visit(detail, null, isFavorite(user, id, false));
         }
         var published = savedShare(user, id);
-        recordVisit(user, id, published.share().getId());
+        if (recordOpening) recordVisit(user, id, published.share().getId());
         return new Visit(null, publicDetail(published), isFavorite(user, id, true));
     }
 
     public Visit openShared(long user, String token) {
+        return sharedDetail(user, token, true);
+    }
+
+    public Visit viewShared(long user, String token) {
+        return sharedDetail(user, token, false);
+    }
+
+    private Visit sharedDetail(long user, String token, boolean recordOpening) {
         if (!tokens.isWellFormed(token)) throw ApiException.notFound();
         long id = jdbc.query("SELECT video_id FROM video_share WHERE token_hash = ?",
                 (rs, index) -> rs.getLong(1), tokens.hash(token)).stream().findFirst().orElseThrow(ApiException::notFound);
         var video = lockVisible(id);
         var view = videos.publicView(token);
-        recordVisit(user, id, video.owner() == user ? null : Long.parseLong(view.shareId()));
+        if (recordOpening) recordVisit(user, id, video.owner() == user ? null : Long.parseLong(view.shareId()));
         return new Visit(null, view, isFavorite(user, id, video.owner() != user));
     }
 

@@ -5,6 +5,7 @@ import { apiUrl } from '../api/http'
 import { personalHomeApi, type VideoVisit } from '../api/personalHome'
 import VideoPanel from '../components/report/VideoPanel.vue'
 import { useAuthStore } from '../stores/auth'
+import { isNewDetailOpening } from '../utils/detailOpening'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,7 +18,7 @@ const error = ref('')
 const actionError = ref('')
 let request = 0
 
-async function load() {
+async function load(recordVisit: boolean) {
   const current = ++request
   visit.value = undefined
   error.value = ''
@@ -26,7 +27,7 @@ async function load() {
   busy.value = false
   if (!auth.account) return
   try {
-    const result = await personalHomeApi.visitVideo(id.value)
+    const result = await (recordVisit ? personalHomeApi.visitVideo : personalHomeApi.viewVideo)(id.value)
     if (current === request) visit.value = result
   } catch (cause) {
     if (current === request) error.value = cause instanceof Error ? cause.message : '视频暂时无法读取'
@@ -35,7 +36,7 @@ async function load() {
   }
 }
 
-watch([id, () => auth.account?.id], () => { void load() }, { immediate: true })
+watch([id, () => auth.account?.id], () => { void load(isNewDetailOpening(route.path)) }, { immediate: true })
 onUnmounted(() => { request++ })
 
 async function favorite() {
@@ -78,7 +79,7 @@ async function change(action: () => Promise<() => void>) {
     <p v-if="loading" role="status">正在读取视频…</p>
     <section v-else-if="error" class="configuration-section">
       <p role="alert">{{ error }}</p>
-      <button class="button button-light" @click="load">重新读取</button>
+      <button class="button button-light" @click="load(true)">重新读取</button>
     </section>
     <template v-else-if="visit">
       <section class="configuration-section">

@@ -7,11 +7,16 @@ import RiskChart from '../components/report/RiskChart.vue'
 import { historyApi } from '../api/history'
 import { videoApi } from '../api/video'
 import { ApiError } from '../api/http'
+import { isNewDetailOpening } from '../utils/detailOpening'
 import type { HistoryDetail, HistoryItem, ReportSummary } from '../api/types'
 
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => ({ params: { id: '1' } }) }))
+vi.mock('../utils/detailOpening', () => ({ isNewDetailOpening: vi.fn() }))
 const global = { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
-beforeEach(() => setActivePinia(createPinia()))
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.mocked(isNewDetailOpening).mockReturnValue(true)
+})
 afterEach(() => vi.restoreAllMocks())
 
 it('shows only the frozen selected scenario in historical victim details', async () => {

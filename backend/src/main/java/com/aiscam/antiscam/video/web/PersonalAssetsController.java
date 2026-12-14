@@ -110,10 +110,22 @@ public class PersonalAssetsController {
         return ApiResponse.ok(videos.open(user(account), id));
     }
 
+    @GetMapping("/videos/{id}/visits")
+    public ApiResponse<PersonalVideoAccess.Visit> viewVideo(@AuthenticationPrincipal Account account,
+            @PathVariable String id) {
+        return ApiResponse.ok(videos.view(user(account), id));
+    }
+
     @PostMapping("/shared-videos/{token}/visits")
     public ApiResponse<PersonalVideoAccess.Visit> visitShare(@AuthenticationPrincipal Account account,
             @PathVariable String token) {
         return ApiResponse.ok(videos.openShared(user(account), token));
+    }
+
+    @GetMapping("/shared-videos/{token}/visits")
+    public ApiResponse<PersonalVideoAccess.Visit> viewShare(@AuthenticationPrincipal Account account,
+            @PathVariable String token) {
+        return ApiResponse.ok(videos.viewShared(user(account), token));
     }
 
     @GetMapping("/videos/{id}/saved-media")

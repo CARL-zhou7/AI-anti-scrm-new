@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { historyApi } from '../api/history'
 import type { HistoryItem, SimulationStatus } from '../api/types'
 import { formatShanghai } from '../utils/time'
@@ -41,14 +42,19 @@ onMounted(() => load())
       <div class="history-ledger-head" aria-hidden="true"><span>开始时间</span><span>诈骗场景</span><span>双方画像</span><span>演绎与复盘</span><span>操作</span></div>
       <ul class="history-list" data-testid="history-list">
       <li v-for="item in items" :key="item.sessionId">
-        <RouterLink :to="`/history/${item.sessionId}`" class="configuration-section history-item" data-testid="history-item">
+        <component :is="embedded ? 'div' : RouterLink" v-bind="embedded ? {} : { to: `/history/${item.sessionId}` }"
+          class="configuration-section history-item" data-testid="history-item">
           <time :datetime="item.startedAt" data-testid="history-item-started">{{ formatShanghai(item.startedAt) }}</time>
           <h2 data-testid="history-item-scenario">{{ item.scenarioName }}</h2>
           <p data-testid="history-item-profiles">{{ item.scammerName }} 与 {{ item.victimName }}</p>
           <div class="history-status"><span data-testid="history-item-status">{{ item.status === 'INTERRUPTED' && item.report ? '正常结束' : statuses[item.status] }}</span><span data-testid="history-item-report">复盘报告：{{ reportText(item) }}</span></div>
           <p v-if="item.outcome" class="history-outcome">{{ item.outcome.displayText }}</p><p v-if="item.interruption" class="history-outcome">{{ item.interruption.message }}</p>
-          <span class="field-help history-open">查看详情 →</span>
-        </RouterLink>
+          <div v-if="embedded" class="history-open history-actions">
+            <RouterLink :to="`/history/${item.sessionId}`">查看详情</RouterLink>
+            <RouterLink v-if="item.report?.status === 'SUCCEEDED'" :to="`/simulations/${item.sessionId}/report`">查看复盘</RouterLink>
+          </div>
+          <span v-else class="field-help history-open">查看详情 →</span>
+        </component>
       </li>
       </ul>
     </div>
@@ -72,6 +78,7 @@ onMounted(() => load())
 .history-status span { padding:3px 6px; border:1px solid #bed0df; border-radius:3px; background:#e3eef5; }
 .history-item .history-outcome { grid-column:2/5; grid-row:2; color:var(--muted); font-size:13px; }
 .history-open { grid-column:5; grid-row:1; color:#254e70; font-weight:700; }
+.history-actions { display:flex; flex-wrap:wrap; gap:4px 12px; }
 @media(max-width:760px) {
   .history-ledger-head { display:none; }
   .history-item { grid-template-columns:minmax(0,1fr) auto; }

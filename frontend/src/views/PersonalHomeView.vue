@@ -10,9 +10,8 @@ import { formatShanghai } from '../utils/time'
 import HistoryView from './HistoryView.vue'
 
 const categories = [
-  { kind: 'WATCH', label: '观看', empty: '' },
+  { kind: 'WATCH', label: '演绎记录', empty: '' },
   { kind: 'REVERSE', label: '反向演练', empty: '反向演练尚未开放，开放后可在这里查看本人记录。' },
-  { kind: 'REPORT', label: '复盘', empty: '暂无复盘记录' },
   { kind: 'VIDEO', label: '我的视频', empty: '暂无视频，可从已完成的观看详情生成。' },
   { kind: 'FAVORITE', label: '收藏', empty: '暂无可访问的收藏视频' },
   { kind: 'FOOTPRINT', label: '足迹', empty: '暂无足迹' },
@@ -76,7 +75,6 @@ onUnmounted(() => { request++ })
 
 function destination(item: Activity) {
   if (item.kind === 'SUBMISSION') return `/cases/${item.targetId}`
-  if (item.kind === 'REPORT') return `/simulations/${item.targetId}/report`
   if (item.kind === 'VIDEO' || item.kind === 'FAVORITE' || (item.kind === 'FOOTPRINT' && !item.mode)) {
     return `/me/videos/${item.targetId}`
   }
@@ -129,7 +127,7 @@ async function change(action: () => Promise<unknown>) {
     <HistoryView v-if="category.kind === 'WATCH'" :key="auth.account?.id" embedded />
     <section v-else class="configuration-section" :aria-busy="loading">
       <h2>{{ category.label }}</h2>
-      <p v-if="category.kind === 'FOOTPRINT'" class="field-help">显示打开过且仍可访问的观看详情和视频。</p>
+      <p v-if="category.kind === 'FOOTPRINT'" class="field-help">显示最近 72 小时打开过且仍可访问的观看详情和视频，按最近打开时间排列。</p>
       <p v-if="category.kind === 'TRASH'" class="field-help">删除后 168 小时内可恢复。若所属会话也已删除，先恢复会话，再查看可单独恢复的视频。</p>
       <p v-if="loading" class="loading-state" role="status">正在读取记录…</p>
       <p v-if="error" role="alert">{{ error }}</p>
@@ -139,7 +137,6 @@ async function change(action: () => Promise<unknown>) {
       <ul v-if="items.length" class="personal-activity">
         <li v-for="item in items" :key="`${item.mode ?? 'video'}:${item.targetId}`">
           <RouterLink :to="destination(item)">{{ item.title }}</RouterLink>
-          <small v-if="category.kind === 'REPORT'">复盘报告</small>
           <small v-if="category.kind === 'FOOTPRINT'">{{ item.mode ? '观看详情' : '视频详情' }}</small>
           <time :datetime="item.at">{{ formatShanghai(item.at) }}</time>
           <button v-if="category.kind === 'FAVORITE'" class="button button-light" :disabled="busy || loading"

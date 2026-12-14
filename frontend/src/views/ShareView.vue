@@ -6,6 +6,7 @@ import { videoApi } from '../api/video'
 import { personalHomeApi } from '../api/personalHome'
 import type { PublicVideo } from '../api/types'
 import { useAuthStore } from '../stores/auth'
+import { isNewDetailOpening } from '../utils/detailOpening'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -18,6 +19,7 @@ let request = 0
 
 watch([token, user], async () => {
   const current = ++request
+  const recordVisit = isNewDetailOpening(route.path)
   view.value = null
   favorite.value = false
   busy.value = false
@@ -26,7 +28,7 @@ watch([token, user], async () => {
   loading.value = true
   try {
     if (user.value) {
-      const visit = await personalHomeApi.visitShare(token.value)
+      const visit = await (recordVisit ? personalHomeApi.visitShare : personalHomeApi.viewShare)(token.value)
       if (current === request) {
         view.value = visit.shared ?? null
         favorite.value = visit.favorite

@@ -46,6 +46,7 @@ public class PersonalActivityService {
     private static final String WATCH_FOOTPRINT = SESSION_LIST.formatted("f.last_viewed_at", """
             JOIN view_footprint f ON f.target_id = s.id AND f.user_id = s.user_id AND f.target_kind = 'WATCH'
             """);
+    private static final String RECENT_FOOTPRINT = " AND f.last_viewed_at > TIMESTAMPADD(HOUR, -72, UTC_TIMESTAMP(3))";
     private static final String VIDEO_FOOTPRINT = VIDEO_LIST.formatted("f.last_viewed_at", """
             JOIN view_footprint f ON f.target_id = v.id AND f.user_id = :owner AND f.target_kind = 'VIDEO'
             LEFT JOIN video_share sh ON sh.id = f.share_id
@@ -79,7 +80,7 @@ public class PersonalActivityService {
                     JOIN video_favorite f ON f.target_id = v.id AND f.user_id = :owner
                     LEFT JOIN video_share sh ON sh.id = f.share_id
                     """, "v.owner_id = :owner OR " + LIVE_SHARE);
-            case FOOTPRINT -> WATCH_FOOTPRINT + " UNION ALL " + VIDEO_FOOTPRINT;
+            case FOOTPRINT -> WATCH_FOOTPRINT + RECENT_FOOTPRINT + " UNION ALL " + VIDEO_FOOTPRINT + RECENT_FOOTPRINT;
             case REVERSE, CONTRIBUTION, REVIEW -> null;
         };
         var query = pageQuery(owner, kind.name(), cursor, limit);

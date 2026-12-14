@@ -36,5 +36,7 @@ export const personalHomeApi = {
     http.put<{ active: boolean }>(`${asset('VIDEO', id)}/favorite`, shareToken ? { shareToken } : {}),
   unfavorite: (id: string) => http.remove<{ active: boolean }>(`${asset('VIDEO', id)}/favorite`),
   visitVideo: (id: string) => http.post<VideoVisit>(`${asset('VIDEO', id)}/visits`),
+  viewVideo: (id: string) => http.get<VideoVisit>(`${asset('VIDEO', id)}/visits`),
   visitShare: (token: string) => http.post<VideoVisit>(`/shared-videos/${encodeURIComponent(token)}/visits`),
+  viewShare: (token: string) => http.get<VideoVisit>(`/shared-videos/${encodeURIComponent(token)}/visits`),
 }
