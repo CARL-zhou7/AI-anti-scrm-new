@@ -5,6 +5,8 @@ import com.aiscam.antiscam.auth.service.AuthService;
 import com.aiscam.antiscam.auth.web.AuthController;
 import com.aiscam.antiscam.auth.web.dto.Account;
 import com.aiscam.antiscam.common.error.ApiException;
+import com.aiscam.antiscam.history.service.PersonalActivityService;
+import com.aiscam.antiscam.history.web.HistoryVisitController;
 import com.aiscam.antiscam.common.web.RequestIdFilter;
 import com.aiscam.antiscam.config.JacksonConfig;
 import com.aiscam.antiscam.config.SecurityConfig;
@@ -30,7 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(controllers = {SubmissionController.class, AppealController.class, VoiceTranscriptController.class,
-        AuthController.class}, excludeAutoConfiguration = UserDetailsServiceAutoConfiguration.class)
+        AuthController.class, HistoryVisitController.class}, excludeAutoConfiguration = UserDetailsServiceAutoConfiguration.class)
 @Import({SecurityConfig.class, JacksonConfig.class, RequestIdFilter.class, SubmissionAccess.class,
         SubmissionService.class})
 class SubmissionWebTest {
@@ -53,6 +55,7 @@ class SubmissionWebTest {
     @MockitoBean CaseReviewService reviews;
     @MockitoBean VoiceTranscriptService transcripts;
     @MockitoBean AppealService appeals;
+    @MockitoBean PersonalActivityService personalActivity;
     private final MockHttpSession session = new MockHttpSession();
     private final User user = new User("sample", "fixture", UserRole.USER);
 
@@ -194,9 +197,13 @@ class SubmissionWebTest {
     @Test
     void listRestrictsKindAndBindsCursorWithoutExposingText() throws Exception {
         login(UserRole.USER);
-        for (String suffix : List.of("", "?kind=WATCH", "?kind=SUBMISSION&limit=101", "?kind=SUBMISSION&limit=x")) {
+        for (String suffix : List.of("", "?kind=UNKNOWN", "?kind=SUBMISSION&limit=101", "?kind=SUBMISSION&limit=x")) {
             mvc.perform(get(LIST + suffix).session(session)).andExpect(status().isBadRequest());
         }
+        when(personalActivity.list(7, PersonalActivityService.Kind.VIDEO, null, 20))
+                .thenReturn(new PersonalActivityService.Page<>(List.of(), null));
+        mvc.perform(get(LIST + "?kind=VIDEO").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
         mvc.perform(get(LIST + "?kind=SUBMISSION&cursor=invalid").session(session))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
         var topic = new CaseTopic(7, "TASK_REBATE", Instant.EPOCH);
@@ -206,6 +213,24 @@ class SubmissionWebTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].targetId").value("12"))
                 .andExpect(jsonPath("$.data.items[0].contractVersion").value(4))
                 .andExpect(jsonPath("$.data.items[0].text").doesNotExist()).andExpect(jsonPath("$.data.nextCursor").isNotEmpty());
+    }
+
+    @Test
+    void personalActivityAndVisitUseTheCurrentUserAndRequireCsrfForVisits() throws Exception {
+        var kind = PersonalActivityService.Kind.FOOTPRINT;
+        var list = LIST + "?kind=FOOTPRINT";
+        var visit = BASE + "/history/12/visits";
+        mvc.perform(get(list)).andExpect(status().isUnauthorized());
+        login(UserRole.USER);
+        when(personalActivity.list(7, kind, null, 20))
+                .thenReturn(new PersonalActivityService.Page(List.of(), null));
+        mvc.perform(get(list).session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isEmpty()).andExpect(jsonPath("$.data.nextCursor").doesNotExist());
+        mvc.perform(get(list + "&owner=8").session(session)).andExpect(status().isBadRequest());
+        mvc.perform(post(visit).session(session)).andExpect(status().isForbidden());
+        when(personalActivity.openWatch(7, "12")).thenThrow(ApiException.notFound());
+        mvc.perform(post(visit).session(session).header("X-CSRF-TOKEN", csrf("USER"))).andExpect(status().isNotFound());
+        verify(personalActivity).openWatch(7, "12");
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.aiscam.antiscam.simulation.domain.*;
 import com.aiscam.antiscam.simulation.service.InterventionStateAssembler;
 import com.aiscam.antiscam.simulation.service.SimulationStateAssembler;
 import com.aiscam.antiscam.simulation.snapshot.ConfigurationSnapshots;
+import com.aiscam.antiscam.video.service.VideoService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -23,6 +24,7 @@ class SimulationStateAssemblerWiringTest {
                 .withBean(TempAudioStore.class, () -> mock(TempAudioStore.class))
                 .withBean(SimulationTrustEventRepository.class, () -> mock(SimulationTrustEventRepository.class))
                 .withBean(InterventionStateAssembler.class, () -> interventions)
+                .withBean(VideoService.class, () -> mock(VideoService.class))
                 .run(context -> {
                     assertThat(context).hasNotFailed().hasSingleBean(SimulationStateAssembler.class);
                     assertThat(ReflectionTestUtils.getField(context.getBean(SimulationStateAssembler.class), "interventions"))

@@ -135,12 +135,5 @@ public class TeachingVideo {
         this.updatedAt = now;
     }
 
-    public void softDelete(Instant now, Instant purgeAt, String origin) {
-        this.deletedAt = now;
-        this.purgeAt = purgeAt;
-        this.deleteOrigin = origin;
-        this.updatedAt = now;
-    }
-
     public void bumpRowVersion() { this.rowVersion++; }
 }

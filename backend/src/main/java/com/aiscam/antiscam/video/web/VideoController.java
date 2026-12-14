@@ -87,14 +87,6 @@ public class VideoController {
         return noStore(ResponseEntity.ok(), ApiResponse.ok(new VideoViews.Ok(applied)));
     }
 
-    @DeleteMapping("/videos/{id}")
-    public ResponseEntity<ApiResponse<VideoViews.Ok>> delete(@PathVariable String id,
-            @RequestParam MultiValueMap<String, String> query, Authentication auth) {
-        PageQuery.validate(query, Set.of());
-        boolean applied = service.delete(userId(auth), id);
-        return noStore(ResponseEntity.ok(), ApiResponse.ok(new VideoViews.Ok(applied)));
-    }
-
     private static <T> ResponseEntity<ApiResponse<T>> noStore(ResponseEntity.BodyBuilder builder, ApiResponse<T> body) {
         return builder.header("Cache-Control", "no-store").body(body);
     }

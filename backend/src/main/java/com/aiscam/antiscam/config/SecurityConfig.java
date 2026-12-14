@@ -51,6 +51,7 @@ public class SecurityConfig {
                         .requestMatchers(req -> req.getRequestURI().contains("..")
                                 || req.getRequestURI().contains("\\") || req.getRequestURI().indexOf('\0') >= 0).denyAll()
                         .requestMatchers("/anti.scam/v1/auth/csrf", "/anti.scam/v1/auth/login").permitAll()
+                        .requestMatchers("/anti.scam/v1/shared-videos/*/visits").hasRole("USER")
                         // V4: the anonymous share link is the only public media entry; the controller validates the token.
                         .requestMatchers(org.springframework.http.HttpMethod.GET,
                                 "/anti.scam/v1/shared-videos/**").permitAll()
@@ -60,7 +61,9 @@ public class SecurityConfig {
                                                 .noneMatch(role -> role.getAuthority().equals("ROLE_ADMIN"))))
                         .requestMatchers("/anti.scam/v1/home", "/anti.scam/v1/news", "/anti.scam/v1/me/membership").hasRole("USER")
                         .requestMatchers("/anti.scam/v1/cases", "/anti.scam/v1/cases/**", "/anti.scam/v1/voice-transcripts",
-                                "/anti.scam/v1/voice-transcripts/**", "/anti.scam/v1/me/activity").hasRole("USER")
+                                "/anti.scam/v1/voice-transcripts/**", "/anti.scam/v1/me/activity",
+                                "/anti.scam/v1/me/trash", "/anti.scam/v1/videos/*/favorite",
+                                "/anti.scam/v1/videos/*/visits", "/anti.scam/v1/videos/*/saved-media").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/scenarios",
                                 "/anti.scam/v1/scammer-profiles/**", "/anti.scam/v1/victim-profiles/**",
                                 "/anti.scam/v1/avatars/**").hasAnyRole("USER", "ADMIN")

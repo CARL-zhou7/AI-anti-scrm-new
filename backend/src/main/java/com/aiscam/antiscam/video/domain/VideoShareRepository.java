@@ -9,7 +9,5 @@ public interface VideoShareRepository extends JpaRepository<VideoShare, Long> {
 
     List<VideoShare> findByVideoIdAndStatus(long videoId, ShareStatus status);
 
-    List<VideoShare> findByVideoIdAndStatusIn(long videoId, List<ShareStatus> statuses);
-
     Optional<VideoShare> findByIdAndVideoId(long id, long videoId);
 }

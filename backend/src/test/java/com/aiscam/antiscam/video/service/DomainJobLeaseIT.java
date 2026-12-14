@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.aiscam.antiscam.config.VideoProperties;
 import com.aiscam.antiscam.video.domain.VideoKind;
+import com.aiscam.antiscam.video.storage.VideoObjectStore;
 import com.aiscam.antiscam.volunteer.submission.DomainJobRepository;
 import com.aiscam.antiscam.volunteer.submission.DomainJobRepository.Claim;
 import java.util.ArrayList;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -48,10 +50,18 @@ class DomainJobLeaseIT {
         VideoProperties properties = new VideoProperties();
         properties.setLeaseSeconds(60);
         jobs = new DomainJobRepository(jdbc);
-        fence = new VideoJobFence(jobs, jdbc, properties, transactions);
+        var lifecycle = new PersonalAssetLifecycle(jdbc, new VideoObjectStore(Path.of(System.getProperty("java.io.tmpdir"))));
+        fence = new VideoJobFence(jobs, jdbc, properties, transactions, lifecycle);
         jdbc.execute("DROP TABLE IF EXISTS video_share");
         jdbc.execute("DROP TABLE IF EXISTS teaching_video");
         jdbc.execute("DROP TABLE IF EXISTS domain_job");
+        jdbc.execute("DROP TABLE IF EXISTS simulation_session");
+        jdbc.execute("""
+                CREATE TABLE simulation_session (
+                  id BIGINT UNSIGNED PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, status VARCHAR(16),
+                  deleted_at DATETIME(3), purge_at DATETIME(3), deletion_batch VARCHAR(64), delete_origin VARCHAR(16)
+                ) ENGINE=InnoDB
+                """);
         jdbc.execute("""
                 CREATE TABLE domain_job (
                   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -122,6 +132,7 @@ class DomainJobLeaseIT {
         jdbc.update("DELETE FROM video_share");
         jdbc.update("DELETE FROM teaching_video");
         jdbc.update("DELETE FROM domain_job");
+        jdbc.update("DELETE FROM simulation_session");
     }
 
     private static String env(String name, String fallback) {
@@ -134,6 +145,7 @@ class DomainJobLeaseIT {
     }
 
     private long video(long sessionId) {
+        jdbc.update("INSERT INTO simulation_session(id, user_id, status) VALUES (?, 1, 'FINISHED')", sessionId);
         jdbc.update("""
                 INSERT INTO teaching_video
                 (session_id, owner_id, kind, rendered_revision, render_status, snapshot_ref, snapshot_hash,

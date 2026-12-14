@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>Only the token digest is persisted (see {@code video_share.token_hash}); the nonce plus derivation inputs let an
  * idempotent replay re-derive exactly the same link without ever storing it. A configured HMAC secret keeps links valid
- * across restarts; without one every JVM gets a random key and old links stop resolving after a restart.
+ * across restarts; without one every JVM gets a random key and existing links cannot be re-derived for replay.
  */
 @Component
 public class ShareTokens {

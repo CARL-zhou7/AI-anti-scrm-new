@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { personalHomeApi } from '../api/personalHome'
 import { historyApi } from '../api/history'
 import { ApiError } from '../api/http'
 import type { HistoryDetail, FundFlow } from '../api/types'
+import { isNewDetailOpening } from '../utils/detailOpening'
 import { formatShanghai } from '../utils/time'
 import HistoryConfiguration from '../components/history/HistoryConfiguration.vue'
 import HistoryRounds from '../components/history/HistoryRounds.vue'
@@ -13,6 +15,8 @@ import { useAuthStore } from '../stores/auth'
 
 const route = useRoute(), detail = ref<HistoryDetail | null>(null), loading = ref(true), error = ref('')
 const auth = useAuthStore()
+const router = useRouter()
+const deleting = ref(false), deleteError = ref('')
 const profileDetails = ref<HTMLElement | null>(null)
 const accountId = computed(() => auth.account?.id ?? '')
 // The history page reuses the same VideoPanel and read-only video projection as the summary page: entering it never
@@ -23,23 +27,40 @@ const statuses = { RUNNING: '进行中', FINISHED: '已结束', INTERRUPTED: '�
 const riskPoints = computed(() => detail.value?.rounds.flatMap(r => r.analysis ? [{ roundNo: r.roundNo, score: r.analysis.riskScore }] : []) ?? [])
 const purposes: Record<FundFlow['purpose'], string> = { INITIAL_PAYMENT: '首笔付款', ADDITIONAL_PAYMENT: '追加付款', INVESTMENT_PAYMENT: '投资款', EXTRA_FEE_PAYMENT: '额外费用', LOAN_TRANSFER: '借款转账', OTHER_PAYMENT: '其他付款', REFUND: '实际返款', REWARD: '独立报酬', RESERVE_RELEASE: '预留释放' }
 let version = 0
-async function load() {
+async function load(recordVisit = false) {
   const current = ++version
   loading.value = true; error.value = ''; detail.value = null
+  deleting.value = false; deleteError.value = ''
   try {
-    const result = await historyApi.detail(String(route.params.id))
+    const result = await (recordVisit ? historyApi.visit : historyApi.detail)(String(route.params.id))
     if (current === version) detail.value = result
   } catch (cause) {
     if (current === version) error.value = cause instanceof ApiError && cause.status === 404 ? '记录不存在或不可访问'
       : cause instanceof Error ? cause.message : '历史详情加载失败，请重试'
   } finally { if (current === version) loading.value = false }
 }
-watch(() => route.params.id, () => { void load() }, { immediate: true })
+watch(() => route.params.id, () => { void load(isNewDetailOpening(route.path)) }, { immediate: true })
 // A different account must never keep showing the previous account's detail or video; reload for the new session.
 watch(accountId, (next, previous) => {
-  if (next && previous && next !== previous) { detail.value = null; void load() }
+  if (next === previous) return
+  if (next) void load()
+  else { version++; detail.value = null }
 })
 onUnmounted(() => { version++ })
+
+async function removeSession() {
+  if (!detail.value || !window.confirm('将此会话移入回收站？关联视频会一起隐藏，旧分享链接会失效。')) return
+  const current = version
+  deleting.value = true; deleteError.value = ''
+  try {
+    await personalHomeApi.remove('SESSION', detail.value.sessionId)
+    if (current === version) void router.push('/me?kind=TRASH')
+  } catch (cause) {
+    if (current === version) deleteError.value = cause instanceof Error ? cause.message : '删除失败，请重试'
+  } finally {
+    if (current === version) deleting.value = false
+  }
+}
 
 function showProfileDetails() {
   profileDetails.value?.focus({ preventScroll: true })
@@ -49,12 +70,20 @@ function showProfileDetails() {
 
 <template>
   <div class="home-layout history-detail" data-testid="history-detail" :aria-busy="loading">
-    <RouterLink class="button button-light" to="/history" data-testid="history-back">返回个人历史</RouterLink>
+    <nav class="history-links" aria-label="历史详情导航">
+      <RouterLink class="button button-light" to="/history" data-testid="history-back">返回个人历史</RouterLink>
+      <RouterLink class="button button-light" to="/me">个人主页</RouterLink>
+    </nav>
     <p v-if="loading" class="loading-state motion-pending" role="status" data-testid="history-detail-loading">正在读取历史详情…</p>
-    <section v-else-if="error" class="load-error" role="alert" data-testid="history-detail-error"><h1>{{ error }}</h1><button class="button button-primary" @click="load">重新读取</button></section>
+    <section v-else-if="error" class="load-error" role="alert" data-testid="history-detail-error"><h1>{{ error }}</h1><button class="button button-primary" @click="load(true)">重新读取</button></section>
     <template v-else-if="detail">
       <header class="configuration-section"><span class="eyebrow">历史记录 · {{ detail.status === 'INTERRUPTED' && detail.report ? '正常结束' : statuses[detail.status] }}</span><h1>{{ detail.configuration.scenario.name }}</h1><p>开始时间：{{ formatShanghai(detail.startedAt) }}（北京时间）</p><p v-if="detail.endedAt">结束时间：{{ formatShanghai(detail.endedAt) }}</p></header>
       <p v-if="detail.status === 'INTERRUPTED' && detail.report">{{ detail.interruption?.message }}；未形成受骗或识破结论。</p>
+      <div class="history-links">
+        <RouterLink v-if="video" class="button button-light" :to="`/me/videos/${video.videoId}`">打开视频详情</RouterLink>
+        <button v-if="detail.status !== 'RUNNING'" class="button button-light" :disabled="deleting" @click="removeSession">删除会话</button>
+        <p v-if="deleteError" role="alert">{{ deleteError }}</p>
+      </div>
       <VideoPanel v-if="detail.status === 'FINISHED'" :video="video" :session-id="detail.sessionId"
         :eligible="videoEligible" :account-id="accountId" />
       <div class="history-detail-grid">
@@ -144,7 +173,7 @@ function showProfileDetails() {
 .fund-flows li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; }
 .fund-flows p { margin: .25rem 0; }
 .fund-flows time { color: var(--muted); font-size: .85rem; }
-.history-detail > .button { margin-bottom: 1rem; }
+.history-links { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:1rem; }
 .history-detail p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .history-detail :deep(dd) { overflow-wrap: anywhere; white-space: pre-wrap; }
 @media (max-width: 700px) { .history-detail :deep(.configuration-section) { padding: 20px; } }

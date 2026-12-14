@@ -81,7 +81,7 @@ public class ReportTransitions {
     public boolean repairMissing(long sessionId, Instant now) {
         // Recovery follows the existing parent -> report lock order; normal report work never locks the parent.
         var session = sessions.lockById(sessionId).orElse(null);
-        if (session == null || !eligible(session) || reports.existsById(sessionId)) return false;
+        if (session == null || session.isDeleted() || !eligible(session) || reports.existsById(sessionId)) return false;
         if (session.getEndedAt() == null || session.getStatus()==SimulationStatus.FINISHED
                 && (session.getOutcomeCode() == null || session.getOutcomeReason() == null)) {
             log.warn("report recovery skipped inconsistent sessionId={}", sessionId);
@@ -115,7 +115,8 @@ public class ReportTransitions {
     }
 
     private boolean publishIfChanged(long sessionId, int changed) {
-        var session = sessions.findById(sessionId).orElseThrow();
+        var session = sessions.findById(sessionId).orElse(null);
+        if (session == null) return false;
         if (changed != 1) {
             // Read the current row on an ambiguous/late completion; never replace it with this attempt's output.
             reports.findById(sessionId);
@@ -126,6 +127,7 @@ public class ReportTransitions {
     }
 
     private void publish(SimulationSession session) {
+        if (session.isDeleted()) return;
         hub.publishAfterCommit(new SimulationEvent("report.updated", session.getId(), session.getStateVersion(), assembler.reportView(session)));
     }
 }

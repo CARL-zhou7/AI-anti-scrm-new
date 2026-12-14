@@ -1,26 +1,68 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError } from '../api/http'
 import { videoApi } from '../api/video'
+import { personalHomeApi } from '../api/personalHome'
 import type { PublicVideo } from '../api/types'
+import { useAuthStore } from '../stores/auth'
+import { isNewDetailOpening } from '../utils/detailOpening'
 
 const route = useRoute()
-const token = String(route.params.token ?? '')
+const auth = useAuthStore()
+const token = computed(() => String(route.params.token ?? ''))
+const user = computed(() => auth.account?.role === 'USER' ? auth.account.id : '')
 const view = ref<PublicVideo | null>(null)
 const loading = ref(true), error = ref('')
+const favorite = ref(false), busy = ref(false), favoriteError = ref('')
+let request = 0
 
-onMounted(async () => {
+watch([token, user], async () => {
+  const current = ++request
+  const recordVisit = isNewDetailOpening(route.path)
+  view.value = null
+  favorite.value = false
+  busy.value = false
+  error.value = ''
+  favoriteError.value = ''
+  loading.value = true
   try {
-    view.value = await videoApi.shared(token)
+    if (user.value) {
+      const visit = await (recordVisit ? personalHomeApi.visitShare : personalHomeApi.viewShare)(token.value)
+      if (current === request) {
+        view.value = visit.shared ?? null
+        favorite.value = visit.favorite
+      }
+    } else {
+      const shared = await videoApi.shared(token.value)
+      if (current === request) view.value = shared
+    }
   } catch (cause) {
+    if (current !== request) return
     error.value = cause instanceof ApiError && cause.status === 404
-      ? '这个分享链接无效或已撤回。'
+      ? '这个分享链接无效或已撤回（也可能已过期）。'
       : '视频暂时无法播放，请稍后重试。'
   } finally {
-    loading.value = false
+    if (current === request) loading.value = false
   }
-})
+}, { immediate: true })
+onUnmounted(() => { request++ })
+
+async function toggleFavorite() {
+  const id = view.value?.videoId
+  if (!user.value || !id || busy.value) return
+  const current = request
+  busy.value = true
+  favoriteError.value = ''
+  try {
+    const result = await (favorite.value ? personalHomeApi.unfavorite(id) : personalHomeApi.favorite(id, token.value))
+    if (current === request) favorite.value = result.active
+  } catch (cause) {
+    if (current === request) favoriteError.value = cause instanceof Error ? cause.message : '收藏操作失败'
+  } finally {
+    if (current === request) busy.value = false
+  }
+}
 </script>
 
 <template>
@@ -40,6 +82,11 @@ onMounted(async () => {
         </header>
         <video class="share-player" data-testid="share-player" :src="videoApi.sharedMediaUrl(token)" controls preload="metadata"></video>
         <p class="share-note" data-testid="share-label">{{ view.label }} · 本视频由 AI 模拟演绎，仅展示该版本的脱敏成片，不含真实事件、个人信息或会话数据。</p>
+        <button v-if="user" class="button button-light" :disabled="busy" @click="toggleFavorite">
+          {{ favorite ? '取消收藏' : '收藏视频' }}
+        </button>
+        <RouterLink v-else-if="!auth.account" class="button button-light" to="/login">登录后收藏视频</RouterLink>
+        <p v-if="favoriteError" role="alert">{{ favoriteError }}</p>
       </template>
     </main>
   </div>

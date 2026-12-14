@@ -48,7 +48,7 @@ public class HistoryService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public HistoryDetail detail(long userId, String id, boolean includeRoundTrust) {
-        var session = sessions.findById(PageQuery.id(id)).filter(s -> s.getUserId() == userId)
+        var session = sessions.findById(PageQuery.id(id)).filter(s -> s.getUserId() == userId && !s.isDeleted())
                 .orElseThrow(ApiException::notFound);
         return assembler.detail(session, includeRoundTrust);
     }

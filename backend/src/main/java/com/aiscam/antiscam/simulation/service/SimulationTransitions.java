@@ -131,6 +131,7 @@ public class SimulationTransitions {
         var existing = sessions.findByUserIdAndStartRequestId(userId, req.startRequestId());
         if (existing.isPresent()) {
             var s = existing.get();
+            if (s.isDeleted()) throw ApiException.notFound();
             if (s.getScenarioId() != scenarioId || s.getScammerProfileId() != scammerId || s.getVictimProfileId() != victimId) {
                 throw ApiException.idempotencyConflict();
             }
@@ -818,7 +819,7 @@ public class SimulationTransitions {
 
     private SimulationSession lockOwned(long sessionId, long userId) {
         var s = sessions.lockById(sessionId).orElseThrow(ApiException::notFound);
-        if (s.getUserId() != userId) throw ApiException.notFound();
+        if (s.getUserId() != userId || s.isDeleted()) throw ApiException.notFound();
         return s;
     }
 
