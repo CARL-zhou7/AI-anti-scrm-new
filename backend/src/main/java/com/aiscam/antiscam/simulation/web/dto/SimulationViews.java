@@ -1,6 +1,9 @@
 package com.aiscam.antiscam.simulation.web.dto;
 
+import com.aiscam.antiscam.simulation.service.ReverseEducation;
 import com.aiscam.antiscam.simulation.snapshot.ConfigurationSnapshots.ConfigurationView;
+import com.fasterxml.jackson.annotation.JsonGetter;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 /**
@@ -18,7 +21,41 @@ public final class SimulationViews {
             /** Present for review sessions, including USER sessions created during private testing. */
             com.aiscam.antiscam.simulation.web.dto.InterventionViews.InterventionState intervention,
             /** How many scene rules this session froze at start; the rule text itself is never public. */
-            int ruleSnapshotCount) {}
+            int ruleSnapshotCount,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            ReverseInputState reverse) {
+        public State(String sessionId, String status, String stateVersion, String startedAt, String deadlineAt,
+                String endedAt, int currentRoundNo, ConfigurationView configuration, LiveRound currentRound,
+                Integer latestRiskScore, Outcome outcome, Interruption interruption, String readingUntil, String nextAction,
+                boolean paused, String pausedAt, int pausedCreditMs, ReportSummary report, Funds funds,
+                String winner, Integer finalTrustScore, com.aiscam.antiscam.simulation.web.dto.InterventionViews.InterventionState intervention,
+                int ruleSnapshotCount) {
+            this(sessionId, status, stateVersion, startedAt, deadlineAt, endedAt, currentRoundNo, configuration, currentRound,
+                    latestRiskScore, outcome, interruption, readingUntil, nextAction, paused, pausedAt, pausedCreditMs,
+                    report, funds, winner, finalTrustScore, intervention, ruleSnapshotCount, null);
+        }
+
+        @JsonGetter("configuration")
+        public Object getConfiguration() {
+            return reverse == null ? configuration : ReverseEducation.publicConfiguration(configuration);
+        }
+
+        @JsonGetter("mode")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String getMode() { return reverse == null ? null : "REVERSE"; }
+    }
+
+    public record ReverseInputState(Long hintDelayMs, long serverTimeMs) {}
+    public record ReverseInputRequest(String requestKey, Integer roundNo, String expectedStateVersion, String inputType,
+            String text) {}
+    public record ReverseRoundRequest(Integer roundNo) {}
+    public record ReverseHintRequest(Integer roundNo, boolean presented) {}
+    public record ReverseInputResult(String inputId, int roundNo) {}
+    public record ReverseHint(String text) {}
+    public record ReverseReport(String kind, int completeRounds, String endReason, List<ReverseReportRound> rounds,
+            Funds funds, List<ReverseLedgerEntry> flows) {}
+    public record ReverseReportRound(int roundNo, String traineeLine, String victimLine, String observation) {}
+    public record ReverseLedgerEntry(int roundNo, String type, int amountYuan, boolean afterCompleteRounds) {}
 
     public record Funds(boolean fundsRecorded, Integer initialAvailableYuan, Integer availableBalanceYuan,
             Integer totalPaidYuan, Integer totalRefundedYuan, Integer actualLossYuan, Integer additionalPaymentCount,
@@ -60,7 +97,8 @@ public final class SimulationViews {
 
     /** {@code methodShort}/{@code intentShort} feed the real-time card only; reports read the full fields. */
     public record Analysis(String fraudStage, String speechAnalysis, String methodAnalysis, String victimPsychology,
-            int riskScore, String riskReason, String savedAt, String presentedAt, TrustChange trustChange,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            Integer riskScore, String riskReason, String savedAt, String presentedAt, TrustChange trustChange,
             String methodShort, String intentShort) {
         public Analysis(String fraudStage, String speechAnalysis, String methodAnalysis, String victimPsychology,
                 int riskScore, String riskReason, String savedAt, String presentedAt, TrustChange trustChange) {
@@ -93,11 +131,36 @@ public final class SimulationViews {
 
     public record Ending(String code, String displayText, String reason) {}
 
+    public record WatchReportCompletion(String kind, int completeRounds, String endReason, List<FundFlow> flows) {}
+
     public record ReportView(String sessionId, String simulationStatus, ReportSummary report, String unavailableReason,
-            Outcome outcome, com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> riskSeries, Integer contentSchemaVersion, Ending ending) {
+            Outcome outcome, com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> riskSeries, Integer contentSchemaVersion, Ending ending,
+            // V4: the reporting page discovers the session's single video through the report projection. This is
+            // the page integration point; generation/storage/sharing stay in the video module.
+            com.aiscam.antiscam.video.web.VideoViews.Video video,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            ReverseReport reverse,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            String mode,
+            @com.fasterxml.jackson.annotation.JsonUnwrapped WatchReportCompletion watchCompletion) {
+        public ReportView(String sessionId, String status, ReportSummary report, String unavailable, Outcome outcome,
+                com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> risks, Integer version,
+                Ending ending, com.aiscam.antiscam.video.web.VideoViews.Video video, ReverseReport reverse, String mode) {
+            this(sessionId, status, report, unavailable, outcome, content, risks, version, ending, video, reverse, mode, null);
+        }
+        public ReportView(String sessionId, String status, ReportSummary report, String unavailable, Outcome outcome,
+                com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> risks, Integer version,
+                Ending ending, com.aiscam.antiscam.video.web.VideoViews.Video video) {
+            this(sessionId, status, report, unavailable, outcome, content, risks, version, ending, video, null, null);
+        }
         public ReportView(String sessionId, String status, ReportSummary report, String unavailable, Outcome outcome,
                 com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> risks, Integer version) {
-            this(sessionId,status,report,unavailable,outcome,content,risks,version,null);
+            this(sessionId,status,report,unavailable,outcome,content,risks,version,null,null);
+        }
+        public ReportView(String sessionId, String status, ReportSummary report, String unavailable, Outcome outcome,
+                com.aiscam.antiscam.agent.AgentModels.ReportData content, List<RiskPoint> risks, Integer version,
+                Ending ending) {
+            this(sessionId,status,report,unavailable,outcome,content,risks,version,ending,null);
         }
     }
 
@@ -116,5 +179,15 @@ public final class SimulationViews {
     public record ExitRequest(String reason) {}
 
     public record StartRequest(String startRequestId, String scenarioId, String scammerProfileId, String victimProfileId,
-            com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing) {}
+            com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing,
+            com.aiscam.antiscam.simulation.domain.SimulationMode mode) {
+        public StartRequest(String key, String scenarioId, String scammerId, String victimId,
+                com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing) {
+            this(key, scenarioId, scammerId, victimId, timing, null);
+        }
+
+        public com.aiscam.antiscam.simulation.domain.SimulationMode selectedMode() {
+            return mode == null ? com.aiscam.antiscam.simulation.domain.SimulationMode.WATCH : mode;
+        }
+    }
 }

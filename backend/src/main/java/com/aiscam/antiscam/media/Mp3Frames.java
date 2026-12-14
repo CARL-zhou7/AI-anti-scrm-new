@@ -18,6 +18,18 @@ public final class Mp3Frames {
             throw new IllegalArgumentException("Invalid MP3 audio", ex);
         }
     }
+    /** Public sample-rate/channel probe so callers can safely join per-line audio without re-encoding. */
+    public record AudioFormat(int sampleRate, int channels) {}
+
+    public static AudioFormat format(byte[] bytes) {
+        Part part = read(bytes);
+        return new AudioFormat(part.sampleRate(), part.channels());
+    }
+
+    /** Stripped, concatenable Layer III frames (per-file ID3/TAG metadata removed). */
+    public static byte[] frames(byte[] bytes) {
+        return read(bytes).frames();
+    }
     record Part(byte[] frames, long samples, int sampleRate, int channels) {}
     static Part read(byte[] bytes) {
         int at=0, rate=0, channels=0;long samples=0;

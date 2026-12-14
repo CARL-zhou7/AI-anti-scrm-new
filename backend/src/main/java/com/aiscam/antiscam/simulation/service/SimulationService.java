@@ -1,7 +1,10 @@
 package com.aiscam.antiscam.simulation.service;
 
 import com.aiscam.antiscam.common.error.ApiException;
+import com.aiscam.antiscam.auth.domain.UserRole;
 import com.aiscam.antiscam.content.page.PageQuery;
+import com.aiscam.antiscam.simulation.domain.InterventionMode;
+import com.aiscam.antiscam.simulation.domain.SimulationMode;
 import com.aiscam.antiscam.simulation.domain.PresentationStatus;
 import com.aiscam.antiscam.simulation.domain.SimulationMessageRepository;
 import com.aiscam.antiscam.simulation.domain.SimulationRoundRepository;
@@ -57,12 +60,16 @@ public class SimulationService {
     public void markRecovered() { recovered = true; }
 
     public SimulationTransitions.StartResult start(long userId, String httpSessionId, StartRequest req) {
-        return start(userId, com.aiscam.antiscam.auth.domain.UserRole.USER, httpSessionId, req);
+        return start(userId, UserRole.USER, httpSessionId, req);
     }
 
-    /** Both login roles use the existing review flow during private testing. */
-    public SimulationTransitions.StartResult start(long userId, com.aiscam.antiscam.auth.domain.UserRole role,
+    public SimulationTransitions.StartResult start(long userId, UserRole role,
             String httpSessionId, StartRequest req) {
+        return start(userId, role, httpSessionId, req, false);
+    }
+
+    public SimulationTransitions.StartResult start(long userId, UserRole role,
+            String httpSessionId, StartRequest req, boolean contractV4) {
         Instant receivedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         if (!recovered) throw ApiException.serviceUnavailable();
         if (req.startRequestId() == null) throw ApiException.field("startRequestId", "REQUIRED", "此项不能为空");
@@ -72,15 +79,17 @@ public class SimulationService {
         long victim = id("victimProfileId", req.victimProfileId());
         // V1.4 does not require timing evidence; a missing one means the arrival time is the start time.
         String requestId = req.startRequestId().toLowerCase();
-        var normalized = new StartRequest(requestId, req.scenarioId(), req.scammerProfileId(), req.victimProfileId(), req.timing());
-        // shortcut: private testing uses ADMIN_TEST for both roles; restore USER automatic runs before public release.
-        var mode = com.aiscam.antiscam.simulation.domain.InterventionMode.ADMIN_TEST;
+        var normalized = new StartRequest(requestId, req.scenarioId(), req.scammerProfileId(), req.victimProfileId(), req.timing(), req.mode());
+        if (req.selectedMode() == SimulationMode.REVERSE && role != UserRole.USER) throw ApiException.notFound();
+        var intervention = role == UserRole.ADMIN ? InterventionMode.ADMIN_TEST : InterventionMode.NONE;
+        boolean v4Watch = contractV4 && role == UserRole.USER && req.selectedMode() == SimulationMode.WATCH;
         try {
-            return transitions.start(userId, httpSessionId, normalized, scenario, scammer, victim, receivedAt, mode);
+            return transitions.start(userId, httpSessionId, normalized, scenario, scammer, victim, receivedAt, intervention, v4Watch);
         } catch (DataIntegrityViolationException race) {
             // A concurrent double click won the unique keys: report the committed request or the active session.
             var same = sessions.findByUserIdAndStartRequestId(userId, requestId);
-            if (same.isPresent()) return transitions.start(userId, httpSessionId, normalized, scenario, scammer, victim, receivedAt);
+            if (same.isPresent()) return transitions.start(userId, httpSessionId, normalized, scenario, scammer, victim,
+                    receivedAt, intervention, v4Watch);
             var active = sessions.findFirstByUserIdAndStatus(userId, SimulationStatus.RUNNING);
             if (active.isPresent()) throw ApiException.activeSimulationExists(active.get().getId().toString());
             throw race;
@@ -116,7 +125,11 @@ public class SimulationService {
     public EffectResult presentAnalysis(long userId, String id, String roundNo, PresentationReceipt receipt) {
         validateReceipt(receipt, ANALYSIS_ERRORS);
         long session = PageQuery.id(id);
-        if (roundNo == null || !roundNo.matches("[1-9][0-9]?") || Integer.parseInt(roundNo) > 20) {
+        if (roundNo == null || !roundNo.matches("[1-9][0-9]?")
+                || Integer.parseInt(roundNo) > com.aiscam.antiscam.simulation.domain.ReverseEnding.MAX_ROUNDS) {
+            throw ApiException.field("roundNo", "VALUE_INVALID", "轮号须为1至25");
+        }
+        if (Integer.parseInt(roundNo) > 20 && !owned(userId, id).isReverse()) {
             throw ApiException.field("roundNo", "VALUE_INVALID", "轮号须为1至20");
         }
         return transitions.receiptAnalysis(userId, session, Integer.parseInt(roundNo), receipt);
@@ -132,6 +145,32 @@ public class SimulationService {
         return transitions.exit(userId, PageQuery.id(id));
     }
 
+    public SimulationTransitions.InputAcceptance submitReverse(long userId, String id, ReverseInputRequest request) {
+        if (request == null || request.requestKey() == null || !UUID.matcher(request.requestKey()).matches())
+            throw ApiException.field("requestKey", "VALUE_INVALID", "须为UUID");
+        if (!"TEXT".equals(request.inputType()))
+            throw ApiException.field("inputType", "VALUE_INVALID", "本次演练仅支持手动文字");
+        if (request.expectedStateVersion() == null || !request.expectedStateVersion().matches("0|[1-9][0-9]{0,18}"))
+            throw ApiException.field("expectedStateVersion", "VALUE_INVALID", "状态版本格式不正确");
+        String line = ReverseEducation.validateInput(request.text());
+        return transitions.submitReverse(userId, PageQuery.id(id), reverseRound(request.roundNo()),
+                request.requestKey().toLowerCase(java.util.Locale.ROOT), request.expectedStateVersion(), line);
+    }
+
+    public void markReverseTyping(long userId, String id, ReverseRoundRequest request) {
+        transitions.markReverseTyping(userId, PageQuery.id(id), reverseRound(request.roundNo()));
+    }
+
+    public ReverseHint claimReverseHint(long userId, String id, ReverseHintRequest request) {
+        return transitions.claimReverseHint(userId, PageQuery.id(id), reverseRound(request.roundNo()), request.presented());
+    }
+
+    private static int reverseRound(Integer round) {
+        if (round == null || round < 1 || round > com.aiscam.antiscam.simulation.domain.ReverseEnding.MAX_ROUNDS)
+            throw ApiException.field("roundNo", "VALUE_INVALID", "轮号须为1至25");
+        return round;
+    }
+
     /** API-21 decision order: format → ownership (404) → terminal/non-current (410) → PENDING (409) → file (200/410). */
     @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
     public byte[] audio(long userId, String id, String messageId) {
@@ -140,16 +179,20 @@ public class SimulationService {
         var message = messages.findById(mid).orElseThrow(ApiException::notFound);
         var round = rounds.findById(message.getRoundId()).orElseThrow(ApiException::notFound);
         var session = sessions.findById(round.getSessionId()).orElseThrow(ApiException::notFound);
-        if (session.getId() != sessionId || session.getUserId() != userId) throw ApiException.notFound();
+        if (session.getId() != sessionId || session.getUserId() != userId || session.isDeleted()) {
+            throw ApiException.notFound();
+        }
         if (!session.isRunning() || round.getRoundNo() != session.getCurrentRoundNo()) throw ApiException.audioExpired();
         if (message.getPresentationStatus() == PresentationStatus.PENDING) throw ApiException.audioNotReady();
         if (message.getPresentationStatus() != PresentationStatus.PRESENTING) throw ApiException.audioExpired();
+        if (session.isReverse() && message.getSpeakerRole() == com.aiscam.antiscam.simulation.domain.SpeakerRole.VICTIM
+                && !ReverseEducation.safeReply(message.getContent())) throw ApiException.audioExpired();
         return audio.audio(sessionId, mid).orElseThrow(ApiException::audioExpired);
     }
 
     private SimulationSession owned(long userId, String id) {
         var s = sessions.findById(PageQuery.id(id)).orElseThrow(ApiException::notFound);
-        if (s.getUserId() != userId) throw ApiException.notFound();
+        if (s.getUserId() != userId || s.isDeleted()) throw ApiException.notFound();
         return s;
     }
 

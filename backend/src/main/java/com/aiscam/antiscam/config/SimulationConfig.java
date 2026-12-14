@@ -12,7 +12,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties(SimulationProperties.class)
+@EnableConfigurationProperties({SimulationProperties.class, VideoProperties.class})
 public class SimulationConfig {
     private final SimulationProperties properties;
     private final Environment environment;

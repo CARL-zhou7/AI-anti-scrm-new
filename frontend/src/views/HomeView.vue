@@ -50,7 +50,7 @@ onUnmounted(() => {
             <h1>一句话，<span>骗局走到哪一步</span></h1>
             <p data-testid="home-introduction">{{ home.introduction }}</p>
             <div class="hero-actions">
-              <RouterLink v-if="home.entries.includes('CONFIGURATION')" class="button button-primary" to="/configuration" data-testid="home-entry-configuration">选择诈骗场景</RouterLink>
+              <RouterLink v-if="home.entries.includes('CONFIGURATION')" class="button button-primary" to="/configuration" data-testid="home-entry-configuration">开始体验</RouterLink>
               <RouterLink v-if="home.entries.includes('HISTORY')" class="button button-light" to="/history" data-testid="home-entry-history">查看个人历史</RouterLink>
             </div>
           </div>

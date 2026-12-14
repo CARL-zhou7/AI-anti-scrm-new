@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import ReportPage from '../views/ReportView.vue'
 import RiskChart from '../components/report/RiskChart.vue'
 import { reportApi } from '../api/report'
@@ -22,6 +23,7 @@ function report(status: 'PENDING' | 'SUCCEEDED' | 'FAILED' = 'SUCCEEDED'): Repor
   }
 }
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.useFakeTimers()
   vi.spyOn(simulationApi, 'state').mockRejectedValue(new Error('optional header unavailable'))
 })

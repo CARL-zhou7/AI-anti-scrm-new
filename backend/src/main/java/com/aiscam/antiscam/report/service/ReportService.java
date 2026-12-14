@@ -2,6 +2,7 @@ package com.aiscam.antiscam.report.service;
 
 import com.aiscam.antiscam.common.error.ApiException;
 import com.aiscam.antiscam.content.page.PageQuery;
+import com.aiscam.antiscam.report.rules.ReportEligibility;
 import com.aiscam.antiscam.simulation.domain.SimulationSession;
 import com.aiscam.antiscam.simulation.domain.SimulationSessionRepository;
 import com.aiscam.antiscam.simulation.service.SimulationStateAssembler;
@@ -26,7 +27,12 @@ public class ReportService {
     }
 
     @Transactional(readOnly = true)
-    public ReportView view(long userId, String id) { return assembler.reportView(owned(userId, id)); }
+    public ReportView view(long userId, String id) {
+        var session = owned(userId, id);
+        var view = assembler.reportView(session);
+        if (ReportEligibility.isV4WatchPartial(session) && view.report() == null) throw ApiException.notFound();
+        return view;
+    }
 
     @Transactional
     public ReportRetryResult retry(long userId, String id) {
@@ -34,6 +40,7 @@ public class ReportService {
     }
 
     private SimulationSession owned(long userId, String id) {
-        return sessions.findById(PageQuery.id(id)).filter(s -> s.getUserId() == userId).orElseThrow(ApiException::notFound);
+        return sessions.findById(PageQuery.id(id)).filter(s -> s.getUserId() == userId && !s.isDeleted())
+                .orElseThrow(ApiException::notFound);
     }
 }

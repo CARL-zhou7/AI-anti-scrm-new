@@ -6,7 +6,7 @@ import RiskNodeBar from './RiskNodeBar.vue'
 // V1.4 (D9): three columns — method label, intent sentence and the real saved trust change. The full analyses stay
 // in the payload for reports and history; they are only used here as a fallback for records without short fields.
 const props = defineProps<{ narration: { roundNo: number; analysis: Analysis } | null; risk: RiskScore | null;
-  awaitingContinue?: boolean; disabled?: boolean; disabledHint?: string; error?: string }>()
+  reverse?: boolean; awaitingContinue?: boolean; disabled?: boolean; disabledHint?: string; error?: string }>()
 const emit = defineEmits<{ (e: 'continue'): void }>()
 function continueDialogue() { if (props.awaitingContinue && !props.disabled) emit('continue') }
 
@@ -48,7 +48,12 @@ const deltaText = computed(() => {
         <span v-else class="round">本轮解说</span>
       </header>
 
-      <div v-if="narration" class="card">
+      <div v-if="reverse && narration" class="reverse-narration">
+        <p>{{ narration.analysis.speechAnalysis }}</p>
+        <p>{{ narration.analysis.methodAnalysis }}</p>
+      </div>
+      <p v-else-if="reverse" class="empty">本轮结束后会显示防范观察。</p>
+      <div v-else-if="narration" class="card">
         <div class="col method-col">
           <p class="label">骗子的手段</p>
           <p class="method" data-testid="narration-method">{{ method }}</p>
@@ -71,7 +76,7 @@ const deltaText = computed(() => {
       </div>
       <p v-else class="empty">每轮双方说完后，这里会解读诈骗手段、骗子意图与受骗倾向变化。</p>
     </div>
-    <div class="risk-col">
+    <div v-if="!reverse" class="risk-col">
       <RiskNodeBar :risk="risk" />
       <p class="reason"><span>风险依据</span>{{ narration ? narration.analysis.riskReason : '等待第一轮分析' }}</p>
       <p v-if="error" class="error" role="alert" data-testid="dialogue-error">{{ error }}</p>
@@ -84,6 +89,8 @@ const deltaText = computed(() => {
 .narration { display:grid; grid-template-columns:subgrid; grid-template-rows:subgrid; min-width:0; }
 .narration-main,.risk-col { border:1px solid #506981; border-radius:5px; background:#182b42; color:#f0f6fc; min-width:0; }
 .narration-main { grid-column:1; }
+.reverse-narration { padding:8px 12px; }
+.reverse-narration p { margin:3px 0; }
 .risk-col { grid-column:1/-1; padding:10px 14px; transition:background-color var(--motion-feedback),border-color var(--motion-feedback); }
 .continuable { cursor:pointer; }
 .continuable .risk-col { border-color:#7494ae; }

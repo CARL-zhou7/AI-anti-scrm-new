@@ -3,6 +3,7 @@ package com.aiscam.antiscam.content.avatar;
 import com.aiscam.antiscam.common.error.ApiException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -43,6 +44,10 @@ public class AvatarStore {
                 throw ApiException.notFound();
             }
             return new AvatarResource(bytes, png ? "image/png" : "image/jpeg");
+        } catch (AccessDeniedException e) {
+            var unavailable = ApiException.notFound();
+            unavailable.initCause(e);
+            throw unavailable;
         } catch (IOException e) {
             throw ApiException.notFound();
         } catch (NoSuchAlgorithmException e) {

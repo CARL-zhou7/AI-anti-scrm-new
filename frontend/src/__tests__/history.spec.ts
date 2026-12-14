@@ -1,14 +1,22 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import HistoryView from '../views/HistoryView.vue'
 import HistoryDetailView from '../views/HistoryDetailView.vue'
 import RiskChart from '../components/report/RiskChart.vue'
 import { historyApi } from '../api/history'
+import { videoApi } from '../api/video'
 import { ApiError } from '../api/http'
+import { isNewDetailOpening } from '../utils/detailOpening'
 import type { HistoryDetail, HistoryItem, ReportSummary } from '../api/types'
 
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => ({ params: { id: '1' } }) }))
+vi.mock('../utils/detailOpening', () => ({ isNewDetailOpening: vi.fn() }))
 const global = { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.mocked(isNewDetailOpening).mockReturnValue(true)
+})
 afterEach(() => vi.restoreAllMocks())
 
 it('shows only the frozen selected scenario in historical victim details', async () => {
@@ -20,7 +28,7 @@ it('shows only the frozen selected scenario in historical victim details', async
     stopConditions: '停止', recentEvents: '事件', consultationsTransactions: '咨询', sharedExperiences: '共同经历',
     contactBackground: '背景', initialTrustMode: '信任',
   }))
-  vi.spyOn(historyApi, 'detail').mockResolvedValue(data)
+  vi.spyOn(historyApi, 'visit').mockResolvedValue(data)
   const view = mount(HistoryDetailView, { global }); await flushPromises()
   expect(view.text()).toContain('冻结需求-TASK_REBATE')
   expect(view.text()).not.toContain('冻结需求-FAKE_INVESTMENT')
@@ -29,7 +37,7 @@ it('shows only the frozen selected scenario in historical victim details', async
 })
 
 it('distinguishes unrecorded legacy money from recorded zero and displays round summaries', async () => {
-  const api = vi.spyOn(historyApi, 'detail')
+  const api = vi.spyOn(historyApi, 'visit')
   for (const recorded of [false, true]) {
     const data = detail()
     data.rulesetVersion = 'PRD-V3.2'
@@ -86,7 +94,7 @@ it('hides the per-round score line for V1.4 history but keeps the full analysis 
     methodShort: '冒充亲友', intentShort: '借亲属身份让受害人放下戒心' }
   v35.outcome = { code: 'SCAMMER_WIN', displayText: '骗子胜', reason: '第15轮结束时判定', limitReason: null,
     winning: 'SCAMMER', finalTrustScore: 62 }
-  const api = vi.spyOn(historyApi, 'detail').mockResolvedValue(v35)
+  const api = vi.spyOn(historyApi, 'visit').mockResolvedValue(v35)
   const view = mount(HistoryDetailView, { global }); await flushPromises()
   expect(view.find('[data-testid=history-round-trust]').exists()).toBe(false)
   expect(view.text()).toContain('紧迫话术')
@@ -103,6 +111,26 @@ it('hides the per-round score line for V1.4 history but keeps the full analysis 
   expect(old.get('[data-testid=history-round-trust]').text()).toContain('50 → 62')
   expect(old.find('[data-testid=history-final-trust]').exists()).toBe(false)
   old.unmount()
+})
+
+it('shows the existing final cut in history detail and never generates on entry', async () => {
+  const data = detail()
+  data.video = { videoId: '9', sessionId: '1', kind: 'FULL', renderStatus: 'SUCCEEDED', shareCheck: 'PASSED', label: 'AI 模拟', mediaUrl: '/anti.scam/v1/videos/9/media' }
+  vi.spyOn(historyApi, 'visit').mockResolvedValue(data)
+  const generate = vi.spyOn(videoApi, 'generate')
+  const view = mount(HistoryDetailView, { global }); await flushPromises()
+  expect(view.find('[data-testid=video-card]').exists()).toBe(true)
+  expect(view.find('[data-testid=video-player]').attributes('src')).toBe('/anti.scam/v1/videos/9/media')
+  expect(generate).not.toHaveBeenCalled()
+  view.unmount()
+
+  const interrupted = detail()
+  interrupted.status = 'INTERRUPTED'
+  interrupted.report = null
+  vi.spyOn(historyApi, 'visit').mockResolvedValue(interrupted)
+  const ended = mount(HistoryDetailView, { global }); await flushPromises()
+  expect(ended.find('[data-testid=video-card]').exists()).toBe(false)
+  ended.unmount()
 })
 
 it('lists snapshots in Shanghai time, paginates with deduplication and stops at the last page', async () => {
@@ -141,7 +169,7 @@ it('keeps all report states truthful, including finished records missing a repor
 })
 
 it('renders frozen profiles, separate action text, a half round and only stored risk points', async () => {
-  const api = vi.spyOn(historyApi, 'detail').mockResolvedValue(detail())
+  const api = vi.spyOn(historyApi, 'visit').mockResolvedValue(detail())
   const view = mount(HistoryDetailView, { global }); await flushPromises()
   for (const text of ['当时场景简介', '青年群体', '当时骗子', '当时受害者', '当时身份', '催促操作', '谨慎核实', '保存的台词', '动作说明：发送链接', '未受骗结束']) expect(view.text()).toContain(text)
   const incomplete = view.findAll('[data-testid=history-round]')[1]!
@@ -149,14 +177,19 @@ it('renders frozen profiles, separate action text, a half round and only stored 
   expect(incomplete.find('[data-testid=history-round-analysis]').exists()).toBe(false)
   expect(view.findComponent(RiskChart).props('points')).toEqual([{ roundNo: 1, score: 25 }, { roundNo: 3, score: 75 }])
   expect(view.get('[data-testid=history-report-link]').attributes('href')).toBe('/simulations/1/report')
+  // A finished rehearsal now owns a video entry (generate-only until a final cut exists), but no playback/download yet.
+  expect(view.find('[data-testid=video-card]').exists()).toBe(true)
+  expect(view.find('[data-testid=video-generate]').exists()).toBe(true)
   expect(view.find('audio, video').exists()).toBe(false)
-  for (const word of ['删除', '导出', '分享', '下载', '继续演绎']) expect(view.text()).not.toContain(word)
+  expect(view.find('[data-testid=video-download]').exists()).toBe(false)
+  expect(view.text()).toContain('删除会话')
+  for (const word of ['导出', '继续演绎']) expect(view.text()).not.toContain(word)
   expect(api).toHaveBeenCalledOnce()
   view.unmount()
 })
 
 it('jumps from the portrait summary to full profiles immediately before the report', async () => {
-  vi.spyOn(historyApi, 'detail').mockResolvedValue(detail())
+  vi.spyOn(historyApi, 'visit').mockResolvedValue(detail())
   const view = mount(HistoryDetailView, { global, attachTo: document.body }); await flushPromises()
   const preview = view.get('[data-testid=history-profile-summary]')
   expect(preview.findAll('img')).toHaveLength(2)
@@ -173,7 +206,7 @@ it('jumps from the portrait summary to full profiles immediately before the repo
 })
 
 it('offers report links only for success or failure and uses one safe inaccessible message', async () => {
-  const api = vi.spyOn(historyApi, 'detail')
+  const api = vi.spyOn(historyApi, 'visit')
   for (const status of ['SUCCEEDED', 'FAILED', 'PENDING', 'RUNNING', null, 'INTERRUPTED'] as const) {
     const data = detail()
     data.report = status && status !== 'INTERRUPTED' ? summary(status) : null
@@ -198,7 +231,7 @@ it('keeps rounds in a scroll region with all five colors, gray only for unscored
   const sample = data.rounds[0]!
   data.rounds = [100, 75, 50, 25, 0, null].map((score, index) => ({ ...sample, roundNo: index + 1,
     analysis: score === null ? null : { ...sample.analysis!, riskScore: score as 0 | 25 | 50 | 75 | 100 } }))
-  vi.spyOn(historyApi, 'detail').mockResolvedValue(data)
+  vi.spyOn(historyApi, 'visit').mockResolvedValue(data)
   const wrapper = mount(HistoryDetailView, { global }); await flushPromises()
   const region = wrapper.get('[data-testid=history-rounds-scroll]')
   expect(region.attributes('tabindex')).toBe('0')
@@ -219,7 +252,7 @@ it('renders ordered payment, refund and reserve flows with purpose, round and ba
       { sequenceNo: 2, roundNo: 2, messageId: '21', type: 'REFUND', purpose: 'REFUND', amountYuan: 50, balanceAfterYuan: 950, reason: null, occurredAt: data.startedAt },
       { sequenceNo: 3, roundNo: 3, messageId: '31', type: 'RESERVE_RELEASE', purpose: 'RESERVE_RELEASE', amountYuan: 100, balanceAfterYuan: 1050, reason: '调整预留安排', occurredAt: data.startedAt },
     ] }
-  vi.spyOn(historyApi, 'detail').mockResolvedValue(data)
+  vi.spyOn(historyApi, 'visit').mockResolvedValue(data)
   const wrapper = mount(HistoryDetailView, { global }); await flushPromises()
   const rows = wrapper.findAll('[data-testid=history-fund-flow]')
   expect(rows).toHaveLength(3)

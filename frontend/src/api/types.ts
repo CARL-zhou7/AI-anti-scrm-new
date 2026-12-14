@@ -125,7 +125,7 @@ export interface ProfileFormValues {
 
 // ---- AI simulation (interface spec V1.1, API-14~21, API-42~44)
 export type SimulationStatus = 'RUNNING' | 'FINISHED' | 'INTERRUPTED'
-export type RoundPhase = 'SCAMMER_GENERATING' | 'SCAMMER_REVIEW' | 'SCAMMER_PRESENTING' | 'VICTIM_GENERATING' | 'VICTIM_PRESENTING'
+export type RoundPhase = 'WAITING_USER_INPUT' | 'SCAMMER_GENERATING' | 'SCAMMER_REVIEW' | 'SCAMMER_PRESENTING' | 'VICTIM_GENERATING' | 'VICTIM_PRESENTING'
   | 'ANALYZING' | 'ANALYSIS_PRESENTING' | 'COMPLETE'
 export type PresentationStatus = 'PENDING' | 'PRESENTING' | 'COMPLETED' | 'FAILED'
 export type Speaker = 'SCAMMER' | 'VICTIM'
@@ -143,6 +143,7 @@ export interface StartRequest {
   startRequestId: string; scenarioId: string; scammerProfileId: string; victimProfileId: string
   // V1.4 does not require timing evidence; the server then uses the request arrival time as the start time.
   timing?: TimingEvidence
+  mode?: 'WATCH' | 'REVERSE'
 }
 export interface Configuration { scenario: Scenario; scammer: ScammerProfilePayload; victim: VictimProfilePayload }
 export interface AudioSegment { startMs: number; endMs: number; charStart: number; charEnd: number }
@@ -153,7 +154,7 @@ export interface LiveMessage {
 }
 export interface Analysis {
   fraudStage: string; speechAnalysis: string; methodAnalysis: string; victimPsychology: string
-  riskScore: RiskScore; riskReason: string; savedAt: string; presentedAt: string | null
+  riskScore?: RiskScore | null; riskReason: string | null; savedAt: string; presentedAt: string | null
   trustChange?: { before: number; after: number; delta: number } | null
   // V1.4 real-time narration card only; reports and history keep reading the full analyses above.
   methodShort?: string | null
@@ -195,21 +196,60 @@ export interface ReportContentV3 extends Omit<ReportContentV2, 'contentSchemaVer
     generalReserveRemainingYuan: number; emergencyReserveRemainingYuan: number
   }
 }
-export interface ReportContentV4 extends Omit<ReportContentV3, 'contentSchemaVersion'> {
+export interface ReportContentV4 extends Omit<ReportContentV3, 'contentSchemaVersion' | 'result'> {
   contentSchemaVersion: 4
+  result?: ReportContentV3['result']
   // Injected from the saved session; both null when the user exited before a verdict.
   winning: 'SCAMMER' | 'VICTIM' | null
   finalTrustScore: number | null
 }
 export type ReportContent = ReportContentV1 | ReportContentV2 | ReportContentV3 | ReportContentV4
 export interface Ending { code: 'USER_EXIT' | 'FUNDS_EXHAUSTED' | 'CHARACTER_EXIT'; displayText: string; reason: string }
+export interface ReverseReport {
+  kind: 'FULL' | 'PARTIAL'
+  completeRounds: number
+  endReason: string
+  rounds: { roundNo: number; traineeLine: string; victimLine: string; observation: string }[]
+  funds: Funds
+  flows: { roundNo: number; type: string; amountYuan: number; afterCompleteRounds: boolean }[]
+}
+export interface ReverseInputRequest {
+  requestKey: string
+  roundNo: number
+  expectedStateVersion: string
+  inputType: 'TEXT'
+  text: string
+}
+export interface ReverseCatalog { scenarios: Scenario[]; scammers: ScammerProfilePayload[]; victims: VictimProfilePayload[] }
 export interface ReportView {
+  mode?: 'REVERSE'
+  reverse?: ReverseReport
+  kind?: 'PARTIAL'
+  completeRounds?: number
+  endReason?: string
+  flows?: FundFlow[]
   ending?: Ending | null
   contentSchemaVersion?: 1 | 2 | 3 | 4 | null
   sessionId: string; simulationStatus: SimulationStatus; report: ReportSummary | null
   unavailableReason: 'SIMULATION_RUNNING' | 'SIMULATION_INTERRUPTED' | 'TECHNICAL_INTERRUPT' | 'NO_DIALOGUE' | 'LEGACY_NO_REPORT' | null
   outcome: Outcome | null; content: ReportContent | null; riskSeries: { roundNo: number; score: number; trustChange?: Analysis['trustChange'] }[]
+  // V4 WATCH video: the reporting page discovers at most one video per session.
+  video?: VideoSummary | null
 }
+// ---- V4 AI simulated teaching video (WATCH). The video feature is session-shaped only at this projection.
+export type VideoKind = 'FULL' | 'PARTIAL'
+export type VideoRenderStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+export type VideoShareCheck = 'PENDING' | 'PASSED' | 'REJECTED'
+export interface VideoSummary {
+  videoId: string; sessionId: string; kind: VideoKind; renderStatus: VideoRenderStatus
+  shareCheck: VideoShareCheck; label: string; mediaUrl?: string | null; failureReason?: string | null
+  layoutUpgradeStatus?: 'AVAILABLE' | 'QUEUED' | 'RUNNING' | 'FAILED'
+  layoutVersion?: number
+}
+export interface VideoShare { shareId: string; url: string }
+export interface PendingVideoShare { videoId: string; shareCheck: 'PENDING' }
+export interface PublicVideo { label: string; aiSimulated: boolean; mediaUrl: string; shareId: string; videoId: string }
+export interface OkResult { applied: boolean }
 export interface FundFlow {
   sequenceNo: number; roundNo: number; messageId: string | null
   type: 'PAYMENT' | 'REFUND' | 'REWARD' | 'RESERVE_RELEASE'
@@ -224,6 +264,7 @@ export interface Funds {
   additionalPaymentCount: number | null; reserveReleasedYuan: number | null; flows: FundFlow[] | null
 }
 export interface SimulationState {
+  reverse?: { hintDelayMs: number | null; serverTimeMs?: number }
   sessionId: string; status: SimulationStatus; stateVersion: string; startedAt: string
   // V1.4 has no business deadline; old PRD-V3.4 sessions still return one.
   deadlineAt: string | null; endedAt: string | null
@@ -265,11 +306,13 @@ export interface HistoryMessage {
 }
 export interface HistoryRound {
   roundNo: number; phase: RoundPhase; interactionComplete: boolean; presentationComplete: boolean
-  messages: HistoryMessage[]; analysis: Analysis | null; readingUntil: string | null; funds: Funds | null
+  messages: HistoryMessage[]; analysis: (Analysis & { riskScore: RiskScore; riskReason: string }) | null; readingUntil: string | null; funds: Funds | null
 }
 export interface HistoryDetail {
   sessionId: string; status: SimulationStatus; startedAt: string; deadlineAt: string; endedAt: string | null
   rulesetVersion: string | null; funds: Funds; configuration: Configuration; rounds: HistoryRound[]; outcome: Outcome | null; interruption: Interruption | null; report: ReportSummary | null
+  // Read-only projection of this account's own final cut; no share state is exposed on the history page.
+  video?: VideoSummary | null
 }
 
 // ---- V1.4 administrator review gate (API-47~49)

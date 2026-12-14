@@ -100,7 +100,7 @@ public class HistoryAssembler {
                 snapshots.toConfigurationView(s.getScenarioSnapshot(), s.getScammerSnapshot(), s.getVictimSnapshot()),
                 historyRounds, state.outcome(s), interruption(s), report,
                 snapshots.read(s.getRuntimeSnapshot()).path("ruleset_version").asText("PRD-V3.2"),
-                historyFunds(s, savedRounds));
+                historyFunds(s, savedRounds), state.videoOf(s));
     }
 
     /** V3.5 keeps its final-score-only default. Callers can request the saved round changes. */

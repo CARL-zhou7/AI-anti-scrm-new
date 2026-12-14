@@ -1,10 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { loginRole } from '../api/loginRole'
+import { membershipApi } from '../api/membership'
 import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
 import RegistrationPracticeView from '../views/RegistrationPracticeView.vue'
 import HomeView from '../views/HomeView.vue'
+import PersonalHomeView from '../views/PersonalHomeView.vue'
+import PersonalVideoView from '../views/PersonalVideoView.vue'
 import HistoryView from '../views/HistoryView.vue'
 import HistoryDetailView from '../views/HistoryDetailView.vue'
 import MyCasesView from '../views/MyCasesView.vue'
@@ -13,9 +16,12 @@ import CaseDetailView from '../views/CaseDetailView.vue'
 import ReviseCaseView from '../views/ReviseCaseView.vue'
 import CommunityView from '../views/CommunityView.vue'
 import CommunityDetailView from '../views/CommunityDetailView.vue'
+import ExperienceModeView from '../views/ExperienceModeView.vue'
+import ReverseConfigurationView from '../views/ReverseConfigurationView.vue'
 import ConfigurationView from '../views/ConfigurationView.vue'
 import SimulationView from '../views/SimulationView.vue'
 import ReportView from '../views/ReportView.vue'
+import ShareView from '../views/ShareView.vue'
 import AdminHomeView from '../views/AdminHomeView.vue'
 import AdminUsersView from '../views/AdminUsersView.vue'
 import AdminScenariosView from '../views/AdminScenariosView.vue'
@@ -32,21 +38,27 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/home' },
     { path: '/login', component: LoginView, meta: { title: '登录', public: true } },
+    // Guests and signed-in viewers can open the same share URL.
+    { path: '/share/:token', component: ShareView, meta: { title: 'AI 模拟演绎视频', public: true } },
     { path: '/register', component: RegisterView, meta: { title: '注册', public: true, depth: 1 } },
     { path: '/register/practice', component: RegistrationPracticeView, meta: { title: '注册学习账号', public: true, depth: 1 } },
     { path: '/register/practice/result', component: RegistrationPracticeView, props: { revealed: true }, meta: { title: '反诈练习结果', public: true, depth: 2 } },
     { path: '/home', component: HomeView, meta: { title: '首页', role: 'USER' } },
-    { path: '/configuration', component: ConfigurationView, meta: { title: '开始体验', role: 'USER' } },
+    { path: '/configuration', component: ExperienceModeView, meta: { title: '开始体验', role: 'USER' } },
+    { path: '/configuration/watch', component: ConfigurationView, meta: { title: '观看演绎', role: 'USER', depth: 1 } },
+    { path: '/configuration/reverse', component: ReverseConfigurationView, meta: { title: 'AI反向演绎', role: 'USER', depth: 1 } },
     { path: '/simulation', component: SimulationView, meta: { title: '情景演绎', role: 'USER', fullscreen: true } },
     { path: '/simulations/:id/report', component: ReportView, meta: { title: '分析复盘', role: 'USER', depth: 2 } },
     { path: '/history', component: HistoryView, meta: { title: '个人历史', role: 'USER' } },
+    { path: '/me', component: PersonalHomeView, meta: { title: '个人主页', role: 'USER' } },
+    { path: '/me/videos/:id', component: PersonalVideoView, meta: { title: '视频详情', role: 'USER', depth: 1 } },
     { path: '/history/:id', component: HistoryDetailView, meta: { title: '历史详情', role: 'USER', depth: 1 } },
     { path: '/cases', component: MyCasesView, meta: { title: '我的投稿', role: 'USER' } },
     { path: '/cases/new', component: SubmitCaseView, meta: { title: '提交真实案例', role: 'USER', depth: 1 } },
     { path: '/cases/:id', component: CaseDetailView, meta: { title: '投稿详情', role: 'USER', depth: 1 } },
     { path: '/cases/:id/revise', component: ReviseCaseView, meta: { title: '修订案例', role: 'USER', depth: 2 } },
-    { path: '/community', component: CommunityView, meta: { title: '社区评议', role: 'USER' } },
-    { path: '/community/cases/:id', component: CommunityDetailView, meta: { title: '社区案例', role: 'USER', depth: 1 } },
+    { path: '/community', component: CommunityView, meta: { volunteer: true, title: '社区评议', role: 'USER' } },
+    { path: '/community/cases/:id', component: CommunityDetailView, meta: { volunteer: true, title: '社区案例', role: 'USER', depth: 1 } },
     { path: '/admin', component: AdminHomeView, meta: { title: '管理后台', role: 'ADMIN' } },
     { path: '/admin/users', component: AdminUsersView, meta: { title: '志愿者资格', role: 'ADMIN' } },
     { path: '/admin/scenarios', component: AdminScenariosView, meta: { title: '场景管理', role: 'ADMIN' } },
@@ -69,8 +81,18 @@ router.beforeEach(async to => {
   if (to.path === '/login' && !loginRole.current()) return
   if (!auth.ready && to.meta.role) loginRole.set(to.meta.role as 'USER' | 'ADMIN')
   await auth.bootstrap()
+  if (to.matched.some(record => record.path === '/share/:token')) return
   if (!to.meta.public && !auth.account) return '/login'
   if (auth.account && (to.meta.public || to.meta.role !== auth.account.role)) return auth.landing
+  if (to.meta.volunteer) {
+    const accountId = auth.account?.id
+    try {
+      const membership = await membershipApi.mine()
+      if (auth.account?.id !== accountId || membership.userId !== accountId || membership.status !== 'ACTIVE') return auth.landing
+    } catch {
+      return auth.landing
+    }
+  }
 })
 
 window.addEventListener('session-expired', () => {

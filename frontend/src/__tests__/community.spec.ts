@@ -8,6 +8,10 @@ import {
   type CommunityCase, type CommunityDetail, type PendingContributionView, type RankView, type ReviewView,
 } from '../api/community'
 import { useAuthStore } from '../stores/auth'
+import { membershipApi } from '../api/membership'
+import { csrf } from '../api/csrf'
+import AppNav from '../components/AppNav.vue'
+import appRouter from '../router'
 import CommunityView from '../views/CommunityView.vue'
 import CommunityDetailView from '../views/CommunityDetailView.vue'
 import AdminCommunityView from '../views/AdminCommunityView.vue'
@@ -401,4 +405,48 @@ it('keeps the legacy discussion entry when approved outcome groups fail to load'
   await view.get('[data-testid="community-outcomes-error"] button').trigger('click')
   await flushPromises()
   expect(view.find('[data-testid="community-outcomes-error"]').exists()).toBe(false)
+})
+
+it('keeps merged routes and restricts the community nav and direct entry to active volunteers', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const pinia = signedIn()
+  const auth = useAuthStore()
+  auth.ready = true
+  vi.spyOn(membershipApi, 'mine').mockImplementation(async () => ({
+    userId: auth.account!.id,
+    status: auth.account!.id === '7' ? 'ACTIVE' : 'SUSPENDED',
+    version: '1',
+  }))
+  await appRouter.push('/home')
+  const view = mount(AppNav, { global: { plugins: [pinia, appRouter] } })
+  try {
+    await flushPromises()
+    expect(view.get('[data-testid="nav-community"]').attributes('href')).toBe('/community')
+    expect(view.find('a[href="/me"]').exists()).toBe(true)
+    await appRouter.push('/community/cases/42')
+    expect(appRouter.currentRoute.value.path).toBe('/community/cases/42')
+    await appRouter.push('/configuration/reverse')
+    expect(appRouter.currentRoute.value.path).toBe('/configuration/reverse')
+    auth.account = { id: '8', username: 'synthetic-8', role: 'USER' }
+    await flushPromises()
+    expect(view.find('[data-testid="nav-community"]').exists()).toBe(false)
+    await appRouter.push('/community/cases/42')
+    expect(appRouter.currentRoute.value.path).toBe('/home')
+  } finally {
+    view.unmount()
+  }
+})
+
+it('sends the community vote withdrawal with its JSON binding and CSRF token', async () => {
+  const token = vi.spyOn(csrf, 'ensure').mockResolvedValue('synthetic-csrf')
+  const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ code: 'OK', data: factReview() }) })
+  vi.stubGlobal('fetch', fetcher)
+  const hash = 'a'.repeat(64)
+  await communityApi.withdrawVote('9', hash)
+  expect(token).toHaveBeenCalledOnce()
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('/reviews/9/vote'), expect.objectContaining({
+    method: 'DELETE',
+    headers: expect.objectContaining({ 'X-CSRF-TOKEN': 'synthetic-csrf', 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ frozenHash: hash }),
+  }))
 })

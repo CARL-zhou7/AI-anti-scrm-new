@@ -6,9 +6,12 @@ import { simulationApi } from '../api/simulation'
 import { ApiError } from '../api/http'
 import type { ReportView, SimulationState } from '../api/types'
 import RiskChart from '../components/report/RiskChart.vue'
+import VideoPanel from '../components/report/VideoPanel.vue'
+import { useAuthStore } from '../stores/auth'
 import { riskColor, riskClass } from '../utils/risk'
 
 const route = useRoute()
+const auth = useAuthStore()
 const view = ref<ReportView | null>(null), state = ref<SimulationState | null>(null)
 const loading = ref(true), error = ref(''), retryError = ref(''), retrying = ref(false), exhausted = ref(false), notApplicable = ref(false)
 const generating = computed(() => view.value?.report?.status === 'PENDING' || view.value?.report?.status === 'RUNNING')
@@ -16,6 +19,12 @@ const reportV2 = computed(() => [2, 3, 4].includes(view.value?.contentSchemaVers
 const trustPoints = computed(() => (view.value?.riskSeries ?? []).flatMap(point =>
   point.trustChange ? [{ roundNo: point.roundNo, score: point.trustChange.after }] : []))
 const isAdmin = computed(() => route.meta.role === 'ADMIN')
+const accountId = computed(() => auth.account?.id ?? '')
+// Only a completely finished rehearsal has a video entry at all; the backend enforces the same rule.
+const reverseReport = computed(() => view.value?.reverse)
+const isReverse = computed(() => view.value?.mode === 'REVERSE' || !!(reverseReport.value || state.value?.reverse))
+const ledgerLabel: Record<string, string> = { PAYMENT: '模拟付款', REFUND: '模拟退款', REWARD: '模拟报酬' }
+const videoEligible = computed(() => !isAdmin.value && view.value?.simulationStatus === 'FINISHED')
 const reportV1 = computed(() => view.value?.content && 'roundAnalyses' in view.value.content ? view.value.content : null)
 const trustAtRound = (roundNo: number) => {
   const change = view.value?.riskSeries.find(point => point.roundNo === roundNo)?.trustChange
@@ -113,7 +122,7 @@ onUnmounted(() => { version++; clearTimeout(timer) })
     <div v-else-if="view" class="report-grid">
       <aside class="report-rail">
       <header class="configuration-section report-cover motion-spotlight">
-        <span class="eyebrow motion-scene">分析复盘<span v-if="state"> · {{ state.configuration.scenario.name }} · 共 {{ state.currentRoundNo }} 轮</span></span>
+        <span class="eyebrow motion-scene">分析复盘<span v-if="state"> · {{ state.configuration.scenario.name }} · 共 {{ reverseReport?.completeRounds ?? view.completeRounds ?? state.currentRoundNo }} 轮</span></span>
         <p v-if="state" class="field-help">{{ state.configuration.scammer.name }} 与 {{ state.configuration.victim.name }}</p>
         <template v-if="view.outcome">
           <h1 data-testid="report-outcome">{{ view.outcome.displayText }}</h1>
@@ -127,6 +136,9 @@ onUnmounted(() => { version++; clearTimeout(timer) })
         </template>
         <template v-else-if="view.ending">
           <h1 data-testid="report-ending">{{ view.ending.displayText }}</h1><p>{{ view.ending.reason }}</p>
+        </template>
+        <template v-else-if="view.kind === 'PARTIAL'">
+          <h1>部分复盘</h1><p>{{ state?.interruption?.message }}</p>
         </template>
         <h1 v-else>本次演绎</h1>
         <p v-if="view.report">复盘报告：<strong data-testid="report-status">{{ view.report.displayText }}</strong></p>
@@ -144,12 +156,45 @@ onUnmounted(() => { version++; clearTimeout(timer) })
             </template>
             <dt>最终净损失</dt><dd>{{ reportV2.fundsSummary.actualLossYuan }} 元</dd>
           </dl></details></section>
-        <RouterLink v-if="!isAdmin && view.report?.status === 'SUCCEEDED'" class="button button-primary report-history"
+        <RouterLink v-if="!isAdmin && !isReverse && view.report?.status === 'SUCCEEDED'" class="button button-primary report-history"
           :to="`/history/${view.sessionId}`">查看历史详情</RouterLink>
       </aside>
       <div class="report-body">
 
-      <section v-if="view.unavailableReason && view.unavailableReason !== 'SIMULATION_RUNNING'" class="configuration-section" data-testid="report-interrupted">
+      <VideoPanel v-if="!isReverse && view.simulationStatus !== 'RUNNING'" :video="view.video ?? null" :session-id="view.sessionId"
+        :eligible="videoEligible" :account-id="accountId" />
+      <section v-if="view.kind === 'PARTIAL' && view.flows?.length" class="configuration-section">
+        <h2>实际入账明细</h2>
+        <ul>
+          <li v-for="flow in view.flows" :key="flow.sequenceNo">
+            第 {{ flow.roundNo }} 轮，{{ ledgerLabel[flow.type] }} {{ money(flow.amountYuan) }} 元
+            <span v-if="flow.roundNo > (view.completeRounds ?? 0)">（本轮未完整呈现）</span>
+          </li>
+        </ul>
+      </section>
+      <template v-if="reverseReport">
+        <section class="configuration-section" data-testid="reverse-report">
+          <h2>{{ reverseReport.kind === 'FULL' ? '完整复盘' : '部分复盘' }}</h2>
+          <p>已完整呈现 {{ reverseReport.completeRounds }} 轮。{{ reverseReport.kind === 'PARTIAL' ? '本场没有正式胜负。'
+            : reverseReport.endReason === 'ROUND_CAP' ? '演练达到轮次上限。' : '交流自然结束。' }}</p>
+          <p v-if="reverseReport.funds.fundsRecorded">累计模拟付款 {{ money(reverseReport.funds.totalPaidYuan ?? 0) }} 元 ·
+            模拟净损失 {{ money(reverseReport.funds.actualLossYuan ?? 0) }} 元</p>
+          <ul v-if="reverseReport.flows.length">
+            <li v-for="(flow, i) in reverseReport.flows" :key="i">
+              第 {{ flow.roundNo }} 轮，{{ ledgerLabel[flow.type] }} {{ money(flow.amountYuan) }} 元
+              <span v-if="flow.afterCompleteRounds">（本轮未完整呈现）</span>
+            </li>
+          </ul>
+        </section>
+        <section class="configuration-section">
+          <h2>逐轮防范观察</h2>
+          <article v-for="round in reverseReport.rounds" :key="round.roundNo" class="round-risk">
+            <h3>第 {{ round.roundNo }} 轮</h3><p>{{ round.observation }}</p>
+            <details><summary>查看本轮对话</summary><p>你：{{ round.traineeLine }}</p><p>AI 人物：{{ round.victimLine }}</p></details>
+          </article>
+        </section>
+      </template>
+      <section v-else-if="view.unavailableReason && view.unavailableReason !== 'SIMULATION_RUNNING'" class="configuration-section" data-testid="report-interrupted">
         <h2>{{ view.unavailableReason === 'LEGACY_NO_REPORT' ? '旧版记录无正式报告' : view.unavailableReason === 'NO_DIALOGUE' ? '尚无完整对话，不生成正式复盘' : '本次演绎已中断，不生成正式复盘' }}</h2>
         <p>{{ state?.interruption?.message }}</p>
       </section>
@@ -171,7 +216,7 @@ onUnmounted(() => { version++; clearTimeout(timer) })
       <template v-else-if="view.report?.status === 'SUCCEEDED' && view.content">
         <RiskChart v-if="trustPoints.length" :points="trustPoints" kind="trust" />
         <template v-if="reportV2">
-          <section v-if="!view.outcome && !view.ending" class="configuration-section" data-testid="report-result"><h2>{{ reportV2.result.text }}</h2><p>{{ reportV2.result.reason }}</p></section>
+          <section v-if="!view.outcome && !view.ending && reportV2.result" class="configuration-section" data-testid="report-result"><h2>{{ reportV2.result.text }}</h2><p>{{ reportV2.result.reason }}</p></section>
           <section class="configuration-section" data-testid="report-summary"><h2>过程概述</h2><p v-for="(paragraph, index) in reportV2.summary.split(/\n\s*\n/)" :key="index">{{ paragraph }}</p></section>
           <section v-if="keyNodes.length" class="configuration-section" data-testid="report-key-nodes">
             <h2>关键节点</h2>
@@ -203,7 +248,7 @@ onUnmounted(() => { version++; clearTimeout(timer) })
         <summary>查看各轮受骗风险</summary>
         <RiskChart :points="view.riskSeries" />
       </details>
-      <RiskChart v-else-if="view.report?.status === 'SUCCEEDED'" :points="view.riskSeries" />
+      <RiskChart v-else-if="!isReverse && view.report?.status === 'SUCCEEDED'" :points="view.riskSeries" />
       <nav class="report-actions" aria-label="复盘导航">
         <RouterLink class="button button-primary" :to="isAdmin ? '/admin/demo' : '/configuration'">{{ isAdmin ? '返回演示测试' : view.unavailableReason ? '重新开始体验' : '再体验一次' }}</RouterLink>
         <RouterLink class="button button-light" :to="isAdmin ? '/admin' : '/home'">{{ isAdmin ? '返回管理工作台' : '返回首页' }}</RouterLink>

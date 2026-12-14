@@ -79,6 +79,12 @@ export class PerformanceDirector {
   private nextAction: 'NEXT_ROUND' | 'REPORT' | null = null
   private lastProgress = { ms: -1, at: 0 }
   private recoveredAudio = false
+  private reverse = false
+  private reverseVersion = 0n
+  private reverseRecovery: { positionMs: number; failed: boolean } | null = null
+  private reverseDecode = false
+  private reverseAudioAttempt = 0
+  private reversePositionMs = 0
   private finished = false
 
   constructor(private readonly deps: DirectorDeps, view: DirectorView) { this.view = view }
@@ -89,12 +95,19 @@ export class PerformanceDirector {
   }
 
   /** Begins the run after a successful start: scene introduction first, then character cards. */
-  begin(state: SimulationState) {
+  begin(state: SimulationState, reconnect = false) {
     this.sessionId = state.sessionId
+    this.reverse = !!state.reverse
+    if (this.reverse) this.reverseVersion = BigInt(state.stateVersion)
     this.applyClock(state)
+    this.ticker = setInterval(() => this.tick(), 50)
+    if (reconnect && state.currentRoundNo > 0) {
+      this.toWaiting()
+      this.reconcile(state)
+      return
+    }
     this.view.stage = 'OPENING_SCENE'
     this.later(() => this.fail('opening', 'ANIMATION_FAILED'), SCENE_MAX_MS + 1000, 'sceneGuard')
-    this.ticker = setInterval(() => this.tick(), 50)
   }
 
   /** The scene animation reported its end (animationend). */
@@ -135,6 +148,19 @@ export class PerformanceDirector {
 
   /** Authoritative snapshot (stream connect/reconnect, receipt/pause responses). Never replays finished lines. */
   reconcile(state: SimulationState) {
+    if (this.reverse) {
+      const version = BigInt(state.stateVersion)
+      if (version < this.reverseVersion) return
+      this.reverseVersion = version
+      const speaking = this.speakingMessage
+      if (speaking && !this.isPresenting(state, speaking.id)) {
+        this.stopMedia()
+        this.speakingMessage = null
+        this.reverseRecovery = null
+        this.view.bubbles[speaking.speaker] = null
+        this.toWaiting()
+      }
+    }
     this.applyClock(state)
     this.deps.onState?.(state)
     if (state.status === 'INTERRUPTED') { this.terminate(state); return }
@@ -157,7 +183,7 @@ export class PerformanceDirector {
       if (round.analysis.presentedAt) {
         this.presentedRounds.add(round.roundNo)
         this.view.narration = { roundNo: round.roundNo, analysis: round.analysis }
-        this.view.risk = round.analysis.riskScore
+        this.view.risk = round.analysis.riskScore ?? null
       } else this.pendingAnalysis = { roundNo: round.roundNo, analysis: round.analysis }
     }
     if (state.readingUntil && state.nextAction) this.reading(Date.parse(state.readingUntil), state.nextAction)
@@ -221,20 +247,76 @@ export class PerformanceDirector {
     const audio = this.deps.createAudio(m.audioUrl!, this.view.muted)
     this.audio = audio
     this.recoveredAudio = false
+    this.reverseDecode = false
+    this.reversePositionMs = 0
+    this.reverseRecovery = null
     this.lastProgress = { ms: -1, at: this.deps.monotonicNow() }
-    audio.onEnded(() => this.spoken(m))
+    audio.onEnded(() => { if (!this.reverse || this.audio === audio) this.spoken(m) })
     audio.onError(() => { if (this.audio === audio) this.recoverAudio(m, audio, 'AUDIO_LOAD_FAILED') })
+    if (this.reverse) {
+      this.tryReverseAudio(audio, () => audio.play())
+      return
+    }
     // Reloading during recovery aborts the initial play promise; the recovery promise now owns failure.
     audio.play().catch(() => { if (this.audio === audio && !this.view.frozen && !this.recoveredAudio) this.recoverAudio(m, audio, 'AUDIO_PLAYBACK_FAILED') })
   }
 
   private recoverAudio(m: LiveMessage, audio: AudioLike, code: PresentationError) {
+    if (this.reverse) {
+      this.queueReverseAudioRecovery(audio)
+      return
+    }
     if (this.recoveredAudio) { this.fail('message', code, m.id); return }
     this.recoveredAudio = true
     this.lastProgress = { ms: audio.currentMs, at: this.deps.monotonicNow() }
     void audio.recover().catch(() => {
       if (this.audio === audio && !this.view.frozen) this.fail('message', code, m.id)
     })
+  }
+
+  private queueReverseAudioRecovery(audio: AudioLike) {
+    if (this.reverseRecovery) return
+    const decode = audio.decodeFailed === true
+    this.reversePositionMs = Math.max(this.reversePositionMs, audio.currentMs)
+    this.reverseRecovery = { positionMs: this.reversePositionMs, failed: decode && this.reverseDecode }
+    this.reverseDecode = decode
+    audio.pause()
+    this.view.mouthOpen = false
+  }
+
+  private tryReverseAudio(audio: AudioLike, play: () => Promise<void>) {
+    const attempt = ++this.reverseAudioAttempt
+    this.lastProgress = { ms: audio.currentMs, at: this.deps.monotonicNow() }
+    void play().catch(() => {
+      if (attempt === this.reverseAudioAttempt && this.audio === audio && !this.view.frozen)
+        this.queueReverseAudioRecovery(audio)
+    })
+  }
+
+  private isPresenting(state: SimulationState, id: string) {
+    return state.status === 'RUNNING'
+      && state.currentRound?.messages.some(m => m.id === id && m.presentationStatus === 'PRESENTING')
+  }
+
+  /** Called by reverse polling even when the server is still on the same version. */
+  recoverReverseAudio(state: SimulationState) {
+    if (!this.reverse || state.sessionId !== this.sessionId || state.status !== 'RUNNING' || state.paused
+      || this.view.frozen || BigInt(state.stateVersion) < this.reverseVersion) return
+    const message = state.currentRound?.messages.find(m => m.presentationStatus === 'PRESENTING')
+    if (!message || this.completedMessages.has(message.id)) return
+    if (!message.audioUrl) {
+      this.fail('message', 'AUDIO_LOAD_FAILED', message.id)
+      return
+    }
+    const audio = this.audio
+    const recovery = this.reverseRecovery
+    if (!audio || !recovery || this.speakingMessage?.id !== message.id) return
+    if (recovery.failed) {
+      this.fail('message', 'AUDIO_PLAYBACK_FAILED', message.id)
+      return
+    }
+    this.reverseRecovery = null
+    this.tryReverseAudio(audio, () => audio.recover(recovery.positionMs))
   }
 
   private spoken(m: LiveMessage) {
@@ -257,7 +339,7 @@ export class PerformanceDirector {
     this.view.stage = 'NARRATING'
     this.view.waitingSince = null
     this.view.narration = entry
-    this.view.risk = entry.analysis.riskScore
+    this.view.risk = entry.analysis.riskScore ?? null
     // The panel renders synchronously from the view; confirm on the next frame.
     this.later(() => this.receipt(() => this.deps.receipts.analysis(entry.roundNo, { status: 'COMPLETED' })), 300)
   }
@@ -288,13 +370,19 @@ export class PerformanceDirector {
   private tick() {
     if (this.view.stage === 'TERMINAL' || this.view.frozen) return
     const m = this.speakingMessage
-    if (m && this.audio) {
+    if (m && this.audio && !this.reverseRecovery) {
       const ms = this.audio.currentMs
       const bubble = this.view.bubbles[m.speaker]
       if (bubble && !bubble.done) bubble.visible = visibleCodePoints(ms, m.segments, m.content, this.audio.ended)
       this.view.mouthOpen = Math.floor(ms / MOUTH_MS) % 2 === 1
       const now = this.deps.monotonicNow()
-      if (ms !== this.lastProgress.ms) this.lastProgress = { ms, at: now }
+      if (ms !== this.lastProgress.ms) {
+        if (this.reverse && ms > this.reversePositionMs) {
+          this.reversePositionMs = ms
+          this.reverseDecode = false
+        }
+        this.lastProgress = { ms, at: now }
+      }
       else if (now - this.lastProgress.at > STALL_MS) {
         this.recoverAudio(m, this.audio, 'AUDIO_PLAYBACK_FAILED')
       }
@@ -348,7 +436,9 @@ export class PerformanceDirector {
     if (this.audio && this.speakingMessage) {
       const audio = this.audio, id = this.speakingMessage.id
       this.lastProgress = { ms: -1, at: this.deps.monotonicNow() }
-      audio.play().catch(() => { if (this.audio === audio) this.fail('message', 'AUDIO_PLAYBACK_FAILED', id) })
+      if (this.reverse) {
+        if (!this.reverseRecovery) this.tryReverseAudio(audio, () => audio.play())
+      } else audio.play().catch(() => { if (this.audio === audio) this.fail('message', 'AUDIO_PLAYBACK_FAILED', id) })
     }
     if (this.view.stage === 'READING') this.armReading()
     const queued = this.queuedReceipts.splice(0)

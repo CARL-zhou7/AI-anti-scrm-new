@@ -11,9 +11,11 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.data.domain.Pageable;
 
 public interface SimulationSessionRepository extends JpaRepository<SimulationSession, Long> {
-    List<SimulationSession> findByUserIdOrderByStartedAtDescIdDesc(long userId, Pageable page);
+    @Query("select s from SimulationSession s where s.userId = :userId and s.deletedAt is null and s.mode = 'WATCH'"
+            + " order by s.startedAt desc, s.id desc")
+    List<SimulationSession> findByUserIdOrderByStartedAtDescIdDesc(@Param("userId") long userId, Pageable page);
 
-    @Query("select s from SimulationSession s where s.userId = :userId"
+    @Query("select s from SimulationSession s where s.userId = :userId and s.deletedAt is null and s.mode = 'WATCH'"
             + " and (s.startedAt < :startedAt or (s.startedAt = :startedAt and s.id < :id))"
             + " order by s.startedAt desc, s.id desc")
     List<SimulationSession> findPageBefore(@Param("userId") long userId, @Param("startedAt") Instant startedAt,

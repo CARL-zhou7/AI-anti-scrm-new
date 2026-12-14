@@ -27,6 +27,7 @@ it.each(['ADMIN', 'USER'] as const)('keeps %s simulation requests, streams and a
     `${prefix}/12/report`, `${prefix}/12/report/retry`, `${prefix}/12/exit`,
   ])
   expect(fetcher.mock.calls[0]![1].headers['X-CSRF-TOKEN']).toBe('scoped-token')
+  expect(fetcher.mock.calls[0]![1].headers['X-Contract-Version']).toBe('4')
   const close = simulationApi.openStream('12', vi.fn(), vi.fn())
   expect(events).toHaveBeenCalledWith(`${prefix}/12/events`)
   expect(simulationApi.audioUrl('/anti.scam/v1/simulations/12/messages/3/audio')).toBe(`${prefix}/12/messages/3/audio`)

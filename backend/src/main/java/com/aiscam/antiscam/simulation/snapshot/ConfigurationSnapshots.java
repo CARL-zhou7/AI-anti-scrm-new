@@ -289,6 +289,11 @@ public class ConfigurationSnapshots {
         catch (JsonProcessingException e) { throw new IllegalStateException("Unreadable snapshot", e); }
     }
 
+    public <T> T convert(String json, Class<T> type) {
+        try { return mapper.readValue(json, type); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException("Invalid stored projection", e); }
+    }
+
     public String write(Object value) {
         try { return mapper.writeValueAsString(value); }
         catch (JsonProcessingException e) { throw new IllegalStateException(e); }

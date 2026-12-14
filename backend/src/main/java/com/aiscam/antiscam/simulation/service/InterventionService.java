@@ -131,7 +131,9 @@ public class InterventionService {
     /** Only the owner may read or change an ADMIN_TEST session; anything else is a 404, never a 403 leak. */
     private SimulationSession ownedAdminTest(long userId, long sessionId) {
         var session = sessions.findById(sessionId).orElseThrow(ApiException::notFound);
-        if (session.getUserId() != userId || !session.isAdminTest()) throw ApiException.notFound();
+        if (session.getUserId() != userId || session.isDeleted()) throw ApiException.notFound();
+        if (session.isReverse()) throw new ApiException(409, "MODE_CONFLICT", "反向演绎由本人输入台词");
+        if (!session.isAdminTest()) throw ApiException.notFound();
         return session;
     }
 }
