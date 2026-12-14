@@ -66,5 +66,5 @@ export const http = {
   post: <T>(path: string, body?: unknown) => write<T>(path, 'POST', body),
   put: <T>(path: string, body: unknown) => write<T>(path, 'PUT', body),
   postForm: <T>(path: string, body: FormData) => write<T>(path, 'POST', body),
-  delete: <T>(path: string, body?: unknown) => write<T>(path, 'DELETE', body),
+  remove: <T>(path: string, body?: unknown) => write<T>(path, 'DELETE', body),
 }

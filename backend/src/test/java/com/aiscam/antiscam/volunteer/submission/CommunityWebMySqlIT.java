@@ -295,6 +295,23 @@ class CommunityWebMySqlIT {
         assertFalse(hasTopic(get(owner, "/anti.scam/v1/community/cases", 200).path("items"), unsafeTopic));
     }
 
+    @Test
+    void communityFeedOmitsPendingAndRestrictedCases() throws Exception {
+        Session owner = login("webowner");
+        long visible = admit(owner, "合成案例：有人用返利承诺诱导转账。", "合成来源：对方承诺返利。");
+        long restricted = admit(owner, "合成案例：对方要求继续转账。", "合成来源：对方要求付款。");
+        long pending = Long.parseLong(send(owner, HttpMethod.POST, "/anti.scam/v1/cases", submitBody(), 201)
+                .path("topicId").asText());
+        assertEquals(1, jdbc.update("UPDATE community_case SET status = 'RESTRICTED' WHERE topic_id = ?", restricted));
+
+        JsonNode items = get(owner, "/anti.scam/v1/community/cases", 200).path("items");
+        assertTrue(hasTopic(items, visible));
+        assertFalse(hasTopic(items, pending));
+        assertFalse(hasTopic(items, restricted));
+        get(owner, "/anti.scam/v1/community/cases/" + pending, 404);
+        get(owner, "/anti.scam/v1/community/cases/" + restricted, 404);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private long admit(Session owner, String text, String quote) throws Exception {
