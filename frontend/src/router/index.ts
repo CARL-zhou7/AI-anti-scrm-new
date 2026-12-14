@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { loginRole } from '../api/loginRole'
+import { membershipApi } from '../api/membership'
 import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
 import RegistrationPracticeView from '../views/RegistrationPracticeView.vue'
@@ -13,6 +14,8 @@ import MyCasesView from '../views/MyCasesView.vue'
 import SubmitCaseView from '../views/SubmitCaseView.vue'
 import CaseDetailView from '../views/CaseDetailView.vue'
 import ReviseCaseView from '../views/ReviseCaseView.vue'
+import CommunityView from '../views/CommunityView.vue'
+import CommunityDetailView from '../views/CommunityDetailView.vue'
 import ExperienceModeView from '../views/ExperienceModeView.vue'
 import ReverseConfigurationView from '../views/ReverseConfigurationView.vue'
 import ConfigurationView from '../views/ConfigurationView.vue'
@@ -28,6 +31,7 @@ import AdminVictimsView from '../views/AdminVictimsView.vue'
 import AdminDemoView from '../views/AdminDemoView.vue'
 import AdminInterventionsView from '../views/AdminInterventionsView.vue'
 import AdminSceneRulesView from '../views/AdminSceneRulesView.vue'
+import AdminCommunityView from '../views/AdminCommunityView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -53,6 +57,8 @@ const router = createRouter({
     { path: '/cases/new', component: SubmitCaseView, meta: { title: '提交真实案例', role: 'USER', depth: 1 } },
     { path: '/cases/:id', component: CaseDetailView, meta: { title: '投稿详情', role: 'USER', depth: 1 } },
     { path: '/cases/:id/revise', component: ReviseCaseView, meta: { title: '修订案例', role: 'USER', depth: 2 } },
+    { path: '/community', component: CommunityView, meta: { volunteer: true, title: '社区评议', role: 'USER' } },
+    { path: '/community/cases/:id', component: CommunityDetailView, meta: { volunteer: true, title: '社区案例', role: 'USER', depth: 1 } },
     { path: '/admin', component: AdminHomeView, meta: { title: '管理后台', role: 'ADMIN' } },
     { path: '/admin/users', component: AdminUsersView, meta: { title: '志愿者资格', role: 'ADMIN' } },
     { path: '/admin/scenarios', component: AdminScenariosView, meta: { title: '场景管理', role: 'ADMIN' } },
@@ -64,6 +70,7 @@ const router = createRouter({
     { path: '/admin/demo/report/:id', component: ReportView, meta: { title: '分析复盘', role: 'ADMIN', depth: 1 } },
     { path: '/admin/interventions', component: AdminInterventionsView, meta: { title: '待入库记录', role: 'ADMIN' } },
     { path: '/admin/scene-rules', component: AdminSceneRulesView, meta: { title: '场景规则', role: 'ADMIN' } },
+    { path: '/admin/community', component: AdminCommunityView, meta: { title: '社区评议', role: 'ADMIN' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
   scrollBehavior: () => ({ top: 0 }),
@@ -77,6 +84,15 @@ router.beforeEach(async to => {
   if (to.matched.some(record => record.path === '/share/:token')) return
   if (!to.meta.public && !auth.account) return '/login'
   if (auth.account && (to.meta.public || to.meta.role !== auth.account.role)) return auth.landing
+  if (to.meta.volunteer) {
+    const accountId = auth.account?.id
+    try {
+      const membership = await membershipApi.mine()
+      if (auth.account?.id !== accountId || membership.userId !== accountId || membership.status !== 'ACTIVE') return auth.landing
+    } catch {
+      return auth.landing
+    }
+  }
 })
 
 window.addEventListener('session-expired', () => {

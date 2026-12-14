@@ -60,7 +60,7 @@ class PersonalActivityMySqlIT {
         var flyway = Flyway.configure().dataSource(source).load();
         flyway.migrate();
         flyway.validate();
-        assertEquals("72", flyway.info().current().getVersion().getVersion());
+        assertEquals("73", flyway.info().current().getVersion().getVersion());
         assertEquals("旧结构原文", jdbc.queryForObject("""
                 SELECT content_json->>'$.summary' FROM simulation_report WHERE session_id=11
                 """, String.class));
@@ -176,7 +176,7 @@ class PersonalActivityMySqlIT {
         var flyway = Flyway.configure().dataSource(source).load();
         flyway.migrate();
         flyway.validate();
-        assertEquals("72", flyway.info().current().getVersion().getVersion());
+        assertEquals("73", flyway.info().current().getVersion().getVersion());
         var jdbc = new JdbcTemplate(source);
         jdbc.update("""
                 INSERT INTO sys_user(id,username,password_hash,role) VALUES (701,'testA','fixture','USER'), (702,'testB','fixture','USER')

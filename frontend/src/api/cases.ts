@@ -11,6 +11,7 @@ export interface CaseDetail {
   topicId: string; versionId: string; category: string; text: string
   reviewVerdict: ContentVerdict; stars?: number; missing: string[]; questions: string[]
   visibility: Visibility; sources: Source[]; reportedAmountYuan?: number | null
+  contentCheckStatus?: string | null; completenessCheckStatus?: string | null
 }
 export interface CaseWrite {
   topicId: string; versionId: string; reviewVerdict: ContentVerdict
@@ -28,6 +29,10 @@ export interface CaseAssistDraft {
   category: string; text: string; sources: SourceInput[]
   reportedAmountYuan?: number | null; summary: string
 }
+export interface RevisionAssistQuestion { text: string; formalIndex: number }
+export interface RevisionAssistStart { questions: RevisionAssistQuestion[]; note: string }
+export interface RevisionAssistAnswer { question: string; answer: string }
+export interface RevisionAssistSuggestion { text: string; summary: string }
 export interface Activity { kind: string; targetId: string; title: string; at: string; contractVersion: number; mode?: 'WATCH' | 'REVERSE'; status?: 'RUNNING' | 'FINISHED' | 'INTERRUPTED' }
 export interface ActivityPage { items: Activity[]; nextCursor?: string }
 export interface Appeal {
@@ -73,6 +78,12 @@ export const casesApi = {
   },
   revise(topicId: string, body: RevisionBody) {
     return http.post<CaseWrite>(`/cases/${topicId}/versions`, body)
+  },
+  revisionAssist(topicId: string, baseVersionId: string) {
+    return http.post<RevisionAssistStart>(`/cases/${topicId}/revision-assist`, { baseVersionId })
+  },
+  revisionSuggest(topicId: string, body: { baseVersionId: string; answers: RevisionAssistAnswer[] }) {
+    return http.post<RevisionAssistSuggestion>(`/cases/${topicId}/revision-assist/suggest`, body)
   },
   get(topicId: string, versionId?: string) {
     const query = versionId ? `?versionId=${encodeURIComponent(versionId)}` : ''

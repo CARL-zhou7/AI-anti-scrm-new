@@ -20,7 +20,9 @@ public class SubmissionService {
     public record Evidence(String id, String type, String quote) {}
     public record Detail(String topicId, String versionId, String category, String text, String reviewVerdict,
                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer stars, List<String> missing,
-                         List<String> questions, String visibility, List<Evidence> sources, Long reportedAmountYuan) {}
+                         List<String> questions, String visibility, List<Evidence> sources, Long reportedAmountYuan,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String contentCheckStatus,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String completenessCheckStatus) {}
     public record Activity(String kind, String targetId, String title, Instant at, int contractVersion) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Page(List<Activity> items, String nextCursor) {}
@@ -32,14 +34,17 @@ public class SubmissionService {
     private final CaseReviewService reviews;
     private final VoiceTranscriptService transcripts;
     private final ObjectMapper mapper;
+    private final org.springframework.beans.factory.ObjectProvider<CommunityCaseReadPort> communityReads;
 
     SubmissionService(SubmissionAccess access, SubmissionRepository cases, CaseReviewService reviews,
-                      VoiceTranscriptService transcripts, ObjectMapper mapper) {
+                      VoiceTranscriptService transcripts, ObjectMapper mapper,
+                      org.springframework.beans.factory.ObjectProvider<CommunityCaseReadPort> communityReads) {
         this.access = access;
         this.cases = cases;
         this.reviews = reviews;
         this.transcripts = transcripts;
         this.mapper = mapper;
+        this.communityReads = communityReads;
     }
 
     @Transactional
@@ -92,7 +97,19 @@ public class SubmissionService {
     @Transactional(readOnly = true)
     public Detail detail(Account account, String id, String versionId) {
         long owner = access.account(account, false, false);
-        var topic = cases.owned(owner, parseId(id));
+        long topicId = parseId(id);
+        CaseTopic topic;
+        try {
+            topic = cases.owned(owner, topicId);
+        } catch (ApiException ex) {
+            if (ex.status != 404) throw ex;
+            // Non-authors keep getting 404 for their own private drafts; only the frozen admitted version of
+            // an adopted case is readable by an eligible volunteer (contract identity CASE_READER).
+            CommunityCaseReadPort community = communityReads.getIfAvailable();
+            Detail shared = community == null ? null : community.read(owner, topicId, versionId);
+            if (shared == null) throw ex;
+            return shared;
+        }
         long target = versionId == null ? topic.currentDraftId : parseId(versionId);
         var version = cases.version(owner, topic.id, target);
         var review = reviews.review(version.id);
@@ -100,8 +117,11 @@ public class SubmissionService {
                 .map(e -> new Evidence(e.id.toString(), e.sourceType, e.privateQuote)).toList();
         // Historical revisions are always private; only the current draft can carry a returned or eligible state.
         String visibility = target == topic.currentDraftId ? topic.status : "PRIVATE";
-        return new Detail(id, version.id.toString(), topic.category, version.privateText, review.verdict().name(),
-                review.stars(), review.missing(), review.questions(), visibility, sources, version.reportedAmountYuan);
+        return new Detail(id, version.id.toString(), scenarioTitle(topic.category), version.privateText,
+                review.verdict().name(),
+                review.stars(), review.missing(), review.questions(), visibility, sources, version.reportedAmountYuan,
+                reviews.jobStatus(version.id, "CONTENT"),
+                reviews.jobStatus(version.id, "COMPLETENESS"));
     }
 
     @Transactional(readOnly = true)
@@ -122,7 +142,18 @@ public class SubmissionService {
             next = cursors.encode(SCOPE, account.id(), last.updatedAt.toEpochMilli() + ":" + last.id);
         }
         return new Page(rows.stream().limit(limit).map(topic -> new Activity("SUBMISSION", topic.id.toString(),
-                "真实案例投稿 #" + topic.id, topic.updatedAt, 4)).toList(), next);
+                scenarioTitle(topic.category), topic.updatedAt, 4)).toList(), next);
+    }
+
+    /** Activity titles use the fraud-scenario name, never an internal id, date or truncated body. */
+    static String scenarioTitle(String category) {
+        if (category == null || category.isBlank()) return "未命名诈骗场景";
+        return switch (category.strip()) {
+            case "TASK_REBATE" -> "刷单返利诈骗";
+            case "FAKE_INVESTMENT" -> "虚假投资理财诈骗";
+            case "IMPERSONATION_LOAN" -> "冒充亲友借款诈骗";
+            default -> category.strip();
+        };
     }
 
     static long parseId(String value) {

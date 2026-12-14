@@ -1,0 +1,57 @@
+package com.aiscam.antiscam.community;
+
+import com.aiscam.antiscam.auth.web.dto.Account;
+import com.aiscam.antiscam.common.api.ApiResponse;
+import java.util.List;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Admin community views share the exact weighted rule with the community ranking (45% independent valid voters,
+ * 25% visible comments, 30% adopted still-effective supplements/corrections; likes display only). The admin also
+ * sees contributions whose AI merge is pending and can requeue them.
+ */
+@RestController
+@RequestMapping("/anti.scam/v1/admin/community")
+public class AdminCommunityController {
+    private final RankingService ranking;
+    private final AdminCommunityService adminCommunity;
+
+    public AdminCommunityController(RankingService ranking, AdminCommunityService adminCommunity) {
+        this.ranking = ranking;
+        this.adminCommunity = adminCommunity;
+    }
+
+    @GetMapping("/ranking")
+    public ApiResponse<CommunityViews.RankPage> ranking(@AuthenticationPrincipal Account account,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String asOf,
+            @RequestParam(defaultValue = "20") int limit) {
+        return ApiResponse.ok(ranking.adminRanking(account, category, asOf, limit));
+    }
+
+    @GetMapping("/contributions/pending")
+    public ApiResponse<List<CommunityViews.PendingContributionView>> pending(
+            @RequestParam(defaultValue = "20") int limit) {
+        if (limit < 1 || limit > 100) {
+            throw new com.aiscam.antiscam.common.error.ApiException(400, "INVALID_REQUEST",
+                    "分页大小必须在 1 到 100 之间");
+        }
+        return ApiResponse.ok(adminCommunity.pendingContributions(limit).stream()
+                .map(row -> new CommunityViews.PendingContributionView(Long.toString(row.id()),
+                        Long.toString(row.topicId()), Long.toString(row.caseVersionId()),
+                        Long.toString(row.authorId()), row.status(), row.errorCode(), row.updatedAt()))
+                .toList());
+    }
+
+    @PostMapping("/contributions/{id}/retry")
+    public ApiResponse<AdminCommunityService.ContributionRetry> retry(@PathVariable String id) {
+        long contributionId = CommunityService.parseId(id);
+        return ApiResponse.ok(adminCommunity.retry(contributionId));
+    }
+}

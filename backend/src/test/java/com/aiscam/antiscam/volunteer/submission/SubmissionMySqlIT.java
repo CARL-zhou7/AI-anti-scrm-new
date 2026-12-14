@@ -1,5 +1,6 @@
 package com.aiscam.antiscam.volunteer.submission;
 
+import com.aiscam.antiscam.agent.LlmClient;
 import com.aiscam.antiscam.auth.domain.UserRole;
 import com.aiscam.antiscam.auth.web.dto.Account;
 import com.aiscam.antiscam.common.error.ApiException;
@@ -21,6 +22,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -75,6 +77,8 @@ class SubmissionMySqlIT {
     @Autowired TransactionTemplate transactions;
     @Autowired Flyway flyway;
     @Autowired ObjectMapper mapper;
+    @MockitoBean LlmClient llm;
+
 
     @Test
     void blankDatabaseMigratesAndValidates() {
@@ -83,7 +87,7 @@ class SubmissionMySqlIT {
             var migration = Flyway.configure().dataSource(blank.getJdbcUrl(), blank.getUsername(), blank.getPassword()).load();
             migration.migrate();
             migration.validate();
-            assertEquals("72", migration.info().current().getVersion().getVersion());
+            assertEquals("73", migration.info().current().getVersion().getVersion());
         }
     }
 
@@ -98,7 +102,7 @@ class SubmissionMySqlIT {
     @Test
     void upgradeRaceOwnershipReplayAndAtomicity() throws Exception {
         flyway.validate();
-        assertEquals("72", flyway.info().current().getVersion().getVersion());
+        assertEquals("73", flyway.info().current().getVersion().getVersion());
         assertEquals("ACTIVE", membership.current(7).status());
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM volunteer_membership WHERE row_version=1", Integer.class));
         var initial = input(null).put("reportedAmountYuan", 4294967295L);

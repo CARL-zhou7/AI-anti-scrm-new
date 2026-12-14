@@ -80,6 +80,29 @@ it('submits a private text case, sends the amount tri-state and keeps the same r
   expect(router.currentRoute.value.path).toBe('/cases/42')
 })
 
+it('sends an optional public news link as a dedicated LINK source and refuses an invalid url', async () => {
+  vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-4000-8000-000000000003' })
+  const create = vi.spyOn(casesApi, 'create')
+    .mockResolvedValue({ topicId: '42', versionId: '23', reviewVerdict: 'PENDING', completenessStatus: 'QUEUED' })
+  const router = await at('/cases/new')
+  const view = mount(SubmitCaseView, { global: { plugins: [signedIn(), router] } })
+  await view.get('[data-testid="case-text"]').setValue('合成投稿正文')
+  await view.get('[data-testid="case-news-url"]').setValue('not-a-url')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(view.get('[data-testid="case-error"]').text()).toContain('http:// 或 https://')
+  expect(create).not.toHaveBeenCalled()
+
+  await view.get('[data-testid="case-news-url"]').setValue('https://news.example.com/report/2026-01')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(create).toHaveBeenCalledTimes(1)
+  expect(create.mock.calls[0][0]).toMatchObject({
+    category: '刷单返利诈骗', text: '合成投稿正文',
+    sources: [{ type: 'LINK', locator: 'https://news.example.com/report/2026-01', quote: '新闻原文' }],
+  })
+})
+
 it('blocks an amount that is outside the documented integer range without calling the API', async () => {
   const create = vi.spyOn(casesApi, 'create')
   const router = await at('/cases/new')
@@ -123,9 +146,19 @@ it('marks a passed threshold as private and does not offer appeal', async () => 
   expect(view.find('[data-testid="case-appeal-open"]').exists()).toBe(false)
 })
 
-it('revises on the latest base version with answers and the same key across a version conflict', async () => {
+it('revises on the latest base version after the assistant collects both answers', async () => {
   vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-4000-8000-000000000002' })
   vi.spyOn(casesApi, 'get').mockResolvedValue({ ...sample, reportedAmountYuan: 5000, questions: ['当时如何转账？', '是否有其他材料？'] })
+  vi.spyOn(casesApi, 'revisionAssist').mockResolvedValue({
+    questions: [
+      { text: '当时如何转账？', formalIndex: 0 },
+      { text: '是否有其他材料？', formalIndex: 1 },
+    ],
+    note: '我会按材料缺口逐个询问。',
+  })
+  const suggest = vi.spyOn(casesApi, 'revisionSuggest').mockResolvedValue({
+    text: '合成案例正文，通过银行卡转账，并补充了其他材料的说明。', summary: '补充了转账方式和材料',
+  })
   const revise = vi.spyOn(casesApi, 'revise')
     .mockRejectedValueOnce(new ApiError(409, 'VERSION_CONFLICT', '该案例已有新的修订', [], 24))
     .mockResolvedValueOnce({ topicId: '42', versionId: '24', reviewVerdict: 'PENDING', completenessStatus: 'QUEUED' })
@@ -133,8 +166,22 @@ it('revises on the latest base version with answers and the same key across a ve
   const view = mount(ReviseCaseView, { global: { plugins: [router] } })
   await flushPromises()
   expect((view.get('[data-testid="revise-text"]').element as HTMLTextAreaElement).value).toBe('合成案例正文')
-  await view.get('[data-testid="answer-0"]').setValue('通过银行卡转账')
-  await view.get('[data-testid="answer-1"]').setValue('未知')
+  expect(view.get('[data-testid="assist-messages"]').text()).toContain('当时如何转账？')
+
+  await view.get('[data-testid="assist-input"]').setValue('通过银行卡转账')
+  await view.get('[data-testid="assist-form"]').trigger('submit')
+  await flushPromises()
+  expect((view.get('[data-testid="revise-text"]').element as HTMLTextAreaElement).value).toBe('合成案例正文')
+  await view.get('[data-testid="assist-input"]').setValue('未知')
+  await view.get('[data-testid="assist-form"]').trigger('submit')
+  await flushPromises()
+  expect(suggest).toHaveBeenCalledTimes(1)
+  expect(suggest.mock.calls[0][1].answers).toEqual([
+    { question: '当时如何转账？', answer: '通过银行卡转账' },
+    { question: '是否有其他材料？', answer: '未知' },
+  ])
+  expect((view.get('[data-testid="revise-text"]').element as HTMLTextAreaElement).value).toContain('通过银行卡转账')
+
   await view.get('[data-testid="amount-mode"]').setValue('INHERIT')
   await view.get('form').trigger('submit')
   await flushPromises()
@@ -148,18 +195,19 @@ it('revises on the latest base version with answers and the same key across a ve
   expect(router.currentRoute.value.path).toBe('/cases/42')
 })
 
-it('lists only the current user activity and loads the next cursor', async () => {
+it('lists only the current user activity with scenario names and loads the next cursor', async () => {
   const activity = vi.spyOn(casesApi, 'activity')
-    .mockResolvedValueOnce({ items: [{ kind: 'SUBMISSION', targetId: '42', title: '真实案例投稿 #42', at: '2026-12-08T08:00:00Z', contractVersion: 4 }], nextCursor: 'next' })
-    .mockResolvedValueOnce({ items: [{ kind: 'SUBMISSION', targetId: '43', title: '真实案例投稿 #43', at: '2026-12-08T09:00:00Z', contractVersion: 4 }] })
+    .mockResolvedValueOnce({ items: [{ kind: 'SUBMISSION', targetId: '42', title: '冒充快递客服退款', at: '2026-12-08T08:00:00Z', contractVersion: 4 }], nextCursor: 'next' })
+    .mockResolvedValueOnce({ items: [{ kind: 'SUBMISSION', targetId: '43', title: '虚假投资理财诈骗', at: '2026-12-08T09:00:00Z', contractVersion: 4 }] })
   const router = await at('/cases')
   const view = mount(MyCasesView, { global: { plugins: [router] } })
   await flushPromises()
-  expect(view.get('[data-testid="cases-list"]').text()).toContain('真实案例投稿 #42')
+  expect(view.get('[data-testid="cases-list"]').text()).toContain('冒充快递客服退款')
+  expect(view.get('[data-testid="cases-list"]').text()).not.toContain('真实案例投稿 #42')
   await view.get('[data-testid="cases-more"]').trigger('click')
   await flushPromises()
   expect(activity.mock.calls[1][0]).toBe('next')
-  expect(view.get('[data-testid="cases-list"]').text()).toContain('真实案例投稿 #43')
+  expect(view.get('[data-testid="cases-list"]').text()).toContain('虚假投资理财诈骗')
 })
 
 it('fills the left form from pasted news through the AI assistant and can undo the fill', async () => {
@@ -332,6 +380,7 @@ it('attaches the transcript id when the left body used a voice transcript', asyn
 
 it('inserts a voice transcript into the revision body without replacing unselected text', async () => {
   vi.spyOn(casesApi, 'get').mockResolvedValue({ ...sample, text: '原来的正文内容', questions: [] })
+  vi.spyOn(casesApi, 'revisionAssist').mockResolvedValue({ questions: [], note: '无需追问，可直接编辑左侧正文后提交。' })
   const router = await at('/cases/42/revise')
   const view = mount(ReviseCaseView, {
     global: { plugins: [signedIn(), router], stubs: { VoiceRecorder: VoiceRecorderStub } },
@@ -366,4 +415,182 @@ it('puts the compact microphone immediately left of the analyze action', async (
   expect(mic.attributes('data-tooltip')).toContain('录音只保存在私有存储')
   expect(children.indexOf(mic.element)).toBeLessThan(children.indexOf(analyze.element))
   expect(view.find('.assistant-panel [data-testid="voice-message"]').exists()).toBe(false)
+})
+
+it('clears the sent assistant text after success but keeps a failed request for retry', async () => {
+  const assist = vi.spyOn(casesApi, 'assist')
+    .mockRejectedValueOnce(new ApiError(502, 'AI_ASSIST_FAILED', 'AI 整理失败，请稍后重试；左侧内容未被修改'))
+    .mockResolvedValueOnce({
+      category: '虚假投资理财诈骗', text: '合成整理正文', sources: [], reportedAmountYuan: null, summary: '已整理',
+    })
+  const router = await at('/cases/new')
+  const view = mount(SubmitCaseView, { global: { plugins: [signedIn(), router] } })
+  const input = view.get('[data-testid="assistant-input"]')
+
+  await input.setValue('一条足够长的合成新闻材料，用于整理成案例。')
+  await view.get('[data-testid="assistant-form"]').trigger('submit')
+  await flushPromises()
+  expect((input.element as HTMLTextAreaElement).value).toBe('一条足够长的合成新闻材料，用于整理成案例。')
+  expect(view.get('[data-testid="assistant-error"]').text()).toContain('左侧内容未被修改')
+
+  await view.get('[data-testid="assistant-form"]').trigger('submit')
+  await flushPromises()
+  expect(assist).toHaveBeenCalledTimes(2)
+  expect((input.element as HTMLTextAreaElement).value).toBe('')
+  expect((view.get('[data-testid="case-text"]').element as HTMLTextAreaElement).value).toBe('合成整理正文')
+})
+
+it('keeps text typed while the assistant request is running', async () => {
+  let finish!: (value: CaseAssistDraft) => void
+  vi.spyOn(casesApi, 'assist').mockReturnValue(new Promise<CaseAssistDraft>(resolve => { finish = resolve }))
+  const router = await at('/cases/new')
+  const view = mount(SubmitCaseView, { global: { plugins: [signedIn(), router] } })
+  await view.get('[data-testid="assistant-input"]').setValue('一条足够长的合成新闻材料，用于整理成案例。')
+  await view.get('[data-testid="assistant-form"]').trigger('submit')
+  await flushPromises()
+  // The user starts a new paste before the first response arrives; the late result must not delete it.
+  await view.get('[data-testid="assistant-input"]').setValue('请求期间新输入的材料')
+  finish!({ category: '虚假投资理财诈骗', text: '合成整理正文', sources: [], reportedAmountYuan: null, summary: '已整理' })
+  await flushPromises()
+  expect((view.get('[data-testid="assistant-input"]').element as HTMLTextAreaElement).value).toBe('请求期间新输入的材料')
+})
+
+it('polls the submitted version and shows this submission result in a modal on the same page', async () => {
+  const waiting = {
+    ...sample, versionId: '23', category: '冒充快递客服退款', reviewVerdict: 'PENDING' as const, stars: undefined,
+    missing: [], questions: [], visibility: 'PRIVATE' as const,
+    contentCheckStatus: 'RUNNING', completenessCheckStatus: 'QUEUED',
+  }
+  const finished = {
+    ...sample, versionId: '23', category: '冒充快递客服退款', reviewVerdict: 'PASS' as const, stars: 4,
+    missing: [], questions: [], visibility: 'PRIVATE' as const,
+    contentCheckStatus: 'SUCCEEDED', completenessCheckStatus: 'SUCCEEDED',
+  }
+  const get = vi.spyOn(casesApi, 'get').mockResolvedValueOnce(waiting).mockResolvedValueOnce(finished)
+  const router = await at('/cases/42?submitted=23')
+  const view = mount(CaseDetailView, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="case-check-waiting"]').text()).toContain('正在审核')
+  expect(view.find('[data-testid="case-result-modal"]').exists()).toBe(false)
+  await new Promise(resolve => setTimeout(resolve, 2800))
+  await flushPromises()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(view.get('[data-testid="case-result-modal"]').text()).toContain('本次审核已通过')
+  expect(view.get('[data-testid="case-result-stars"]').text()).toContain('★★★★☆')
+  await view.get('[data-testid="case-result-close"]').trigger('click')
+  expect(view.find('[data-testid="case-result-modal"]').exists()).toBe(false)
+}, 15000)
+
+it('shows manual review and failed check prompts distinctly in the result modal', async () => {
+  vi.spyOn(casesApi, 'get').mockResolvedValueOnce({
+    ...sample, versionId: '23', category: '冒充快递客服退款', reviewVerdict: 'HOLD' as const, stars: undefined,
+    missing: [], questions: [], visibility: 'PRIVATE' as const,
+    contentCheckStatus: 'SUCCEEDED', completenessCheckStatus: 'SUCCEEDED',
+  })
+  const router = await at('/cases/42?submitted=23')
+  const view = mount(CaseDetailView, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="case-result-modal"]').text()).toContain('人工复核')
+  view.unmount()
+
+  vi.spyOn(casesApi, 'get').mockResolvedValueOnce({
+    ...sample, versionId: '23', category: '冒充快递客服退款', reviewVerdict: 'PENDING' as const, stars: undefined,
+    missing: [], questions: [], visibility: 'PRIVATE' as const,
+    contentCheckStatus: 'FAILED', completenessCheckStatus: 'SUCCEEDED',
+  })
+  const router2 = await at('/cases/42?submitted=23')
+  const second = mount(CaseDetailView, { global: { plugins: [router2] } })
+  await flushPromises()
+  expect(second.get('[data-testid="case-result-modal"]').text()).toContain('未完成')
+  expect(second.get('[data-testid="case-result-verdict"]').text()).toBe('检查中')
+})
+
+it('asks one gap question and applies the single suggestion only after the answer', async () => {
+  vi.spyOn(casesApi, 'get').mockResolvedValue({
+    ...sample, category: '冒充快递客服退款', questions: ['对方是如何联系你的？'],
+  })
+  vi.spyOn(casesApi, 'revisionAssist').mockResolvedValue({
+    questions: [{ text: '对方是如何联系你的？', formalIndex: 0 }],
+    note: '我会按材料缺口逐个询问。',
+  })
+  const suggest = vi.spyOn(casesApi, 'revisionSuggest').mockResolvedValue({
+    text: '合成案例正文，对方通过电话联系并引导转账。', summary: '补充了联系方式',
+  })
+  const router = await at('/cases/42/revise')
+  const view = mount(ReviseCaseView, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="assist-messages"]').text()).not.toContain('问第二题')
+  expect((view.get('[data-testid="revise-text"]').element as HTMLTextAreaElement).value).toBe('合成案例正文')
+  expect(suggest).not.toHaveBeenCalled()
+  await view.get('[data-testid="assist-input"]').setValue('对方通过电话联系我')
+  await view.get('[data-testid="assist-form"]').trigger('submit')
+  await flushPromises()
+  expect(suggest).toHaveBeenCalledTimes(1)
+  expect((view.get('[data-testid="revise-text"]').element as HTMLTextAreaElement).value).toContain('电话联系')
+  expect(view.find('[data-testid="assist-form"]').exists()).toBe(false)
+})
+
+it('keeps a chat input and voice input in the revision assistant when there is no gap question', async () => {
+  vi.spyOn(casesApi, 'get').mockResolvedValue({ ...sample, text: '合成案例正文', questions: [] })
+  vi.spyOn(casesApi, 'revisionAssist').mockResolvedValue({ questions: [], note: '没有必须追问的材料缺口。' })
+  const router = await at('/cases/42/revise')
+  const view = mount(ReviseCaseView, {
+    global: { plugins: [signedIn(), router], stubs: { VoiceRecorder: VoiceRecorderStub } },
+  })
+  await flushPromises()
+  expect(view.find('[data-testid="assist-form"]').exists()).toBe(true)
+  expect(view.find('[data-testid="assist-input"]').exists()).toBe(true)
+  const actions = view.get('.assistant-actions')
+  const mic = actions.get('[data-testid="fake-voice"]')
+  const send = actions.get('[data-testid="assist-send"]')
+  const children = Array.from(actions.element.children)
+  expect(children.indexOf(mic.element)).toBeLessThan(children.indexOf(send.element))
+  expect(view.find('.assistant-panel [data-testid="voice-message"]').exists()).toBe(false)
+  expect(view.get('[data-testid="assist-send"]').text()).toBe('发送说明')
+})
+
+it('appends a voice transcript to the revision assistant chat input without sending it', async () => {
+  vi.spyOn(casesApi, 'get').mockResolvedValue({ ...sample, text: '合成案例正文', questions: [] })
+  vi.spyOn(casesApi, 'revisionAssist').mockResolvedValue({ questions: [], note: '没有必须追问的材料缺口。' })
+  const suggest = vi.spyOn(casesApi, 'revisionSuggest').mockResolvedValue({ text: '合成修订后的案例正文', summary: '已补充' })
+  const router = await at('/cases/42/revise')
+  const view = mount(ReviseCaseView, {
+    global: { plugins: [signedIn(), router], stubs: { VoiceRecorder: VoiceRecorderStub } },
+  })
+  await flushPromises()
+  await view.get('[data-testid="assist-input"]').setValue('补充说明：')
+  await view.get('.assistant-actions [data-testid="fake-voice"]').trigger('click')
+  await flushPromises()
+  expect((view.get('[data-testid="assist-input"]').element as HTMLTextAreaElement).value).toBe('补充说明： 来自录音的合成转写文字')
+  expect(suggest).not.toHaveBeenCalled()
+})
+
+it('fills the revision draft once from a free-form chat note and never submits it', async () => {
+  vi.spyOn(casesApi, 'get').mockResolvedValue({ ...sample, text: '合成案例正文', questions: [] })
+  vi.spyOn(casesApi, 'revisionAssist').mockResolvedValue({ questions: [], note: '没有必须追问的材料缺口。' })
+  const suggest = vi.spyOn(casesApi, 'revisionSuggest').mockResolvedValue({ text: '合成修订后的案例正文', summary: '补充了联系方式' })
+  const router = await at('/cases/42/revise')
+  const view = mount(ReviseCaseView, { global: { plugins: [signedIn(), router] } })
+  await flushPromises()
+  await view.get('[data-testid="assist-input"]').setValue('请补充对方是如何联系我的')
+  await view.get('[data-testid="assist-form"]').trigger('submit')
+  await flushPromises()
+  expect(suggest).toHaveBeenCalledTimes(1)
+  expect(suggest.mock.calls[0][1]).toMatchObject({
+    baseVersionId: '23',
+    answers: [{ question: '志愿者希望如何修订', answer: '请补充对方是如何联系我的' }],
+  })
+  expect((view.get('[data-testid="revise-text"]').element as HTMLTextAreaElement).value).toBe('合成修订后的案例正文')
+  expect(view.find('[data-testid="assist-form"]').exists()).toBe(false)
+  expect(view.get('[data-testid="assist-filled"]').text()).toContain('补充了联系方式')
+  expect(view.get('[data-testid="revise-submit"]').attributes('disabled')).toBeUndefined()
+})
+
+it('uses the fraud-scenario name as the detail title instead of an internal number', async () => {
+  vi.spyOn(casesApi, 'get').mockResolvedValue({ ...sample, category: '冒充快递客服退款' })
+  const router = await at('/cases/42')
+  const view = mount(CaseDetailView, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="case-title"]').text()).toBe('冒充快递客服退款')
+  expect(view.get('[data-testid="case-revise"]').text()).toBe('修订案例')
 })

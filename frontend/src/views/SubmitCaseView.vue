@@ -19,6 +19,7 @@ const category = ref<Category>(categories[0].value)
 const text = ref('')
 const textEl = ref<HTMLTextAreaElement | null>(null)
 const sources = ref<SourceInput[]>([])
+const newsUrl = ref('')
 const amountMode = ref<AmountMode>('UNKNOWN')
 const amount = ref('')
 const busy = ref(false), error = ref('')
@@ -41,6 +42,7 @@ interface SavedDraft {
   category: Category
   text: string
   sources: SourceInput[]
+  newsUrl: string
   amountMode: AmountMode
   amount: string
   savedAt: string
@@ -64,6 +66,7 @@ function readSavedDraft(userId: string): SavedDraft | null {
       category: restoredCategory,
       text: value.text,
       sources: Array.isArray(value.sources) ? value.sources.filter(source => source && typeof source.quote === 'string') : [],
+      newsUrl: typeof value.newsUrl === 'string' ? value.newsUrl : '',
       amountMode: validModes.includes(value.amountMode as AmountMode) ? value.amountMode as AmountMode : 'UNKNOWN',
       amount: typeof value.amount === 'string' ? value.amount : '',
       savedAt: value.savedAt,
@@ -88,6 +91,7 @@ function saveDraft() {
     category: category.value,
     text: text.value,
     sources: sources.value.map(source => ({ ...source })),
+    newsUrl: newsUrl.value,
     amountMode: amountMode.value,
     amount: amount.value,
     savedAt: new Date().toISOString(),
@@ -116,6 +120,7 @@ function restoreDraft() {
   category.value = categoryText(value.category)
   text.value = value.text
   sources.value = value.sources.map(source => ({ ...source }))
+  newsUrl.value = value.newsUrl
   amountMode.value = value.amountMode
   amount.value = value.amount
   bodyTranscriptId.value = null
@@ -167,6 +172,7 @@ function clearPageState() {
   category.value = categories[0].value
   text.value = ''
   sources.value = []
+  newsUrl.value = ''
   amountMode.value = 'UNKNOWN'
   amount.value = ''
   busy.value = false
@@ -199,6 +205,7 @@ function snapshot() {
     category: category.value,
     text: text.value,
     sources: sources.value.map(source => ({ ...source })),
+    newsUrl: newsUrl.value,
     amountMode: amountMode.value,
     amount: amount.value,
   }
@@ -268,6 +275,8 @@ async function analyzeNews() {
     const draft = await casesApi.assist(content)
     if (epoch !== identityEpoch.value || currentUserId.value !== userId) return
     applyDraft(draft)
+    // Clear only the exact text that was sent; anything typed or transcribed while the request ran stays.
+    if (news.value.trim() === content) news.value = ''
     addMessage('assistant', `${draft.summary || '已整理为投稿草稿'} 已自动填入左侧表单。${describeDraft(draft)}`)
   } catch (cause) {
     if (epoch !== identityEpoch.value || currentUserId.value !== userId) return
@@ -292,6 +301,7 @@ function undoFill() {
   category.value = lastFill.value.category
   text.value = lastFill.value.text
   sources.value = lastFill.value.sources.map(source => ({ ...source }))
+  newsUrl.value = lastFill.value.newsUrl
   amountMode.value = lastFill.value.amountMode
   amount.value = lastFill.value.amount
   bodyTranscriptId.value = null
@@ -340,6 +350,18 @@ function validateSources(): SourceInput[] | null {
   return cleaned
 }
 
+// The optional news link is stored as a dedicated LINK evidence row whose locator is the public URL. The
+// community projection only ever turns a LINK locator into a clickable public link, so no other field can leak.
+function validateNewsLink(): SourceInput | null | undefined {
+  const url = newsUrl.value.trim()
+  if (!url) return null
+  if (url.length > 500 || !/^https?:\/\/[^\s]+$/i.test(url)) {
+    error.value = '新闻链接需以 http:// 或 https:// 开头，且不能包含空格'
+    return undefined
+  }
+  return { type: 'LINK', locator: url, quote: '新闻原文' }
+}
+
 async function submit() {
   error.value = ''
   const userId = currentUserId.value
@@ -351,6 +373,11 @@ async function submit() {
   if (count.value > 16000) { error.value = '案例正文最多 16000 字'; return }
   const cleaned = validateSources()
   if (!cleaned) return
+  const linkSource = validateNewsLink()
+  if (linkSource === undefined) return
+  const finalSources = linkSource
+    ? [...cleaned.filter(source => !(source.type === 'LINK' && source.locator === linkSource.locator)), linkSource]
+    : cleaned
   let reportedAmountYuan: number | undefined
   if (amountMode.value === 'ZERO') reportedAmountYuan = 0
   if (amountMode.value === 'AMOUNT') {
@@ -365,7 +392,7 @@ async function submit() {
   busy.value = true
   try {
     const write = await casesApi.create({
-      category: scenario, text: text.value, sources: cleaned, requestKey: requestKey.value,
+      category: scenario, text: text.value, sources: finalSources, requestKey: requestKey.value,
       ...(reportedAmountYuan === undefined ? {} : { reportedAmountYuan }),
       ...(transcriptId === undefined ? {} : { transcriptId }),
     })
@@ -373,7 +400,8 @@ async function submit() {
     if (epoch !== identityEpoch.value || currentUserId.value !== userId) return
     try { localStorage.removeItem(draftKey(userId)) } catch { /* ignore unavailable storage */ }
     savedDraftAt.value = ''
-    await router.push(`/cases/${write.topicId}`)
+    // Stay on the detail page and let it poll this exact version, then show the result modal.
+    await router.push({ path: `/cases/${write.topicId}`, query: { submitted: write.versionId } })
   } catch (cause) {
     if (epoch !== identityEpoch.value || currentUserId.value !== userId) return
     error.value = cause instanceof ApiError
@@ -407,6 +435,11 @@ async function submit() {
         <textarea id="case-text" ref="textEl" v-model="text" rows="12" maxlength="16000" data-testid="case-text" placeholder="请描述骗局如何开始、如何推进、涉及哪些话术或材料。请使用合成或已获准脱敏的内容，不要填写真实姓名、账号、电话或地址。" @select="captureSelection" @keyup="captureSelection" @mouseup="captureSelection" @click="captureSelection" @input="captureSelection"></textarea>
         <p class="field-help" :class="{ 'field-error': count > 16000 }" data-testid="text-count">{{ count }} / 16000 字</p>
         <p class="body-voice-status" data-testid="body-voice-status" role="status">{{ bodyVoiceStatus }}</p>
+        <label>
+          <span>新闻链接（可选）</span>
+          <input v-model="newsUrl" maxlength="500" data-testid="case-news-url" placeholder="https://…（公开新闻原文链接）" />
+          <span class="field-help">如有公开新闻报道，可填写原文链接；社区只展示这一条可公开的新闻链接。未填写时社区不会显示新闻链接区块。</span>
+        </label>
         <SourceEditor v-model="sources" />
         <AmountField v-model:mode="amountMode" v-model:amount="amount" :options="amountOptions" />
         <p v-if="error" class="error-message" data-testid="case-error" role="alert">{{ error }}</p>

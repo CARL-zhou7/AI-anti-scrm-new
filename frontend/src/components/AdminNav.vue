@@ -10,6 +10,7 @@
       <RouterLink to="/admin/demo" :class="{ 'admin-current': $route.path.startsWith('/admin/demo/') }" exact-active-class="admin-current" data-testid="admin-nav-demo">演示测试</RouterLink>
       <RouterLink to="/admin/interventions" exact-active-class="admin-current" data-testid="admin-nav-interventions">待入库记录</RouterLink>
       <RouterLink to="/admin/scene-rules" exact-active-class="admin-current" data-testid="admin-nav-scene-rules">场景规则</RouterLink>
+      <RouterLink to="/admin/community" exact-active-class="admin-current" data-testid="admin-nav-community">社区评议</RouterLink>
     </div>
   </nav>
 </template>

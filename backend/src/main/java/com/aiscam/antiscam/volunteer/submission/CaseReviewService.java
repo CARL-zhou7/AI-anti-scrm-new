@@ -43,6 +43,12 @@ public class CaseReviewService {
         return reviews.completenessStatus(versionId);
     }
 
+    /** Raw domain-job status for one check of one version; lets the detail page distinguish waiting from failure. */
+    @Transactional(readOnly = true)
+    String jobStatus(long versionId, String kind) {
+        return reviews.jobStatus(versionId, kind).orElse(null);
+    }
+
     @Transactional
     boolean completeContent(DomainJobRepository.Claim claim, CaseCheckModel.Content result) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
