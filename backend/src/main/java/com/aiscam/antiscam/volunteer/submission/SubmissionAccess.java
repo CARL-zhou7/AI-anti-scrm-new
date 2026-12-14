@@ -9,16 +9,16 @@ import org.springframework.stereotype.Component;
 
 /** Single place that re-checks the live account, role and (when required) volunteer membership. */
 @Component
-class SubmissionAccess {
+public class SubmissionAccess {
     private final UserRepository users;
     private final MembershipRepository memberships;
 
-    SubmissionAccess(UserRepository users, MembershipRepository memberships) {
+    public SubmissionAccess(UserRepository users, MembershipRepository memberships) {
         this.users = users;
         this.memberships = memberships;
     }
 
-    long account(Account account, boolean write, boolean volunteer) {
+    public long account(Account account, boolean write, boolean volunteer) {
         long id = Long.parseLong(account.id());
         // The same row serializes grants, suspension, retries and competing revisions.
         (write ? users.lockById(id) : users.findById(id))

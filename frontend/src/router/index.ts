@@ -11,6 +11,8 @@ import MyCasesView from '../views/MyCasesView.vue'
 import SubmitCaseView from '../views/SubmitCaseView.vue'
 import CaseDetailView from '../views/CaseDetailView.vue'
 import ReviseCaseView from '../views/ReviseCaseView.vue'
+import CommunityView from '../views/CommunityView.vue'
+import CommunityDetailView from '../views/CommunityDetailView.vue'
 import ConfigurationView from '../views/ConfigurationView.vue'
 import SimulationView from '../views/SimulationView.vue'
 import ReportView from '../views/ReportView.vue'
@@ -23,6 +25,7 @@ import AdminVictimsView from '../views/AdminVictimsView.vue'
 import AdminDemoView from '../views/AdminDemoView.vue'
 import AdminInterventionsView from '../views/AdminInterventionsView.vue'
 import AdminSceneRulesView from '../views/AdminSceneRulesView.vue'
+import AdminCommunityView from '../views/AdminCommunityView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -42,6 +45,8 @@ const router = createRouter({
     { path: '/cases/new', component: SubmitCaseView, meta: { title: '提交真实案例', role: 'USER', depth: 1 } },
     { path: '/cases/:id', component: CaseDetailView, meta: { title: '投稿详情', role: 'USER', depth: 1 } },
     { path: '/cases/:id/revise', component: ReviseCaseView, meta: { title: '修订案例', role: 'USER', depth: 2 } },
+    { path: '/community', component: CommunityView, meta: { title: '社区评议', role: 'USER' } },
+    { path: '/community/cases/:id', component: CommunityDetailView, meta: { title: '社区案例', role: 'USER', depth: 1 } },
     { path: '/admin', component: AdminHomeView, meta: { title: '管理后台', role: 'ADMIN' } },
     { path: '/admin/users', component: AdminUsersView, meta: { title: '志愿者资格', role: 'ADMIN' } },
     { path: '/admin/scenarios', component: AdminScenariosView, meta: { title: '场景管理', role: 'ADMIN' } },
@@ -53,6 +58,7 @@ const router = createRouter({
     { path: '/admin/demo/report/:id', component: ReportView, meta: { title: '分析复盘', role: 'ADMIN', depth: 1 } },
     { path: '/admin/interventions', component: AdminInterventionsView, meta: { title: '待入库记录', role: 'ADMIN' } },
     { path: '/admin/scene-rules', component: AdminSceneRulesView, meta: { title: '场景规则', role: 'ADMIN' } },
+    { path: '/admin/community', component: AdminCommunityView, meta: { title: '社区评议', role: 'ADMIN' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
   scrollBehavior: () => ({ top: 0 }),

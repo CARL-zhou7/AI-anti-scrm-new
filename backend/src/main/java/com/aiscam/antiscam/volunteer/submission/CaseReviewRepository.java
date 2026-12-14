@@ -56,6 +56,14 @@ class CaseReviewRepository {
                 """, (rs, n) -> rs.getString(1), "case_version:" + versionId).stream().findFirst().orElse("FAILED");
     }
 
+    /** Current job state for one check kind of an exact revision, or empty when no job was queued. */
+    java.util.Optional<String> jobStatus(long versionId, String kind) {
+        return jdbc.query("""
+                SELECT status FROM domain_job WHERE kind = ? AND business_key = ?
+                ORDER BY id DESC LIMIT 1
+                """, (rs, n) -> rs.getString(1), kind, "case_version:" + versionId).stream().findFirst();
+    }
+
     List<String> answers(long versionId) {
         return jdbc.query("SELECT answers_json FROM case_version WHERE id = ?",
                 (rs, n) -> strings(rs.getString(1)), versionId).stream().findFirst().orElse(List.of());
