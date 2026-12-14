@@ -30,6 +30,12 @@ export interface CommunityCase {
 }
 export interface CommunityCasePage { items: CommunityCase[]; nextCursor?: string | null }
 
+export interface CommunityOutcomeGroup {
+  topicId: string
+  title: string
+  outcomes: { reviewId: string; title: string }[]
+}
+
 /** 社区案例详情：在列表卡片基础上增加真实计数与本人点赞状态。 */
 export interface CommunityDetail extends CommunityCase {
   likeCount: number
@@ -117,6 +123,7 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const communityApi = {
+  outcomeGroups: () => http.get<CommunityOutcomeGroup[]>('/community/outcome-groups'),
   list: (category?: string, cursor?: string) =>
     http.get<CommunityCasePage>(`/community/cases${query({ category, cursor })}`),
   get: (topicId: string, versionId?: string) =>
@@ -131,7 +138,7 @@ export const communityApi = {
   addComment: (topicId: string, text: string) =>
     http.post<CommentView>(`/cases/${topicId}/comments`, { text }),
   setLike: (topicId: string, active: boolean) =>
-    active ? http.put<LikeView>(`/cases/${topicId}/like`, {}) : http.delete<LikeView>(`/cases/${topicId}/like`),
+    active ? http.put<LikeView>(`/cases/${topicId}/like`, {}) : http.remove<LikeView>(`/cases/${topicId}/like`),
   contribute: (topicId: string, body: ContributionBody) =>
     http.post<ContributionView>(`/cases/${topicId}/contributions`, body),
   reviews: (topicId: string, versionId?: string) =>
@@ -140,7 +147,7 @@ export const communityApi = {
   vote: (reviewId: string, body: VoteBody) => http.put<ReviewView>(`/reviews/${reviewId}/vote`, body),
   /** 开放期内再点一次本人已选立场即撤票；结束后不可撤票。 */
   withdrawVote: (reviewId: string, frozenHash: string) =>
-    http.delete<ReviewView>(`/reviews/${reviewId}/vote`, { frozenHash }),
+    http.remove<ReviewView>(`/reviews/${reviewId}/vote`, { frozenHash }),
 }
 
 /** 管理后台：同一个加权热榜口径 + 待归并补充的重新提交。 */

@@ -1,19 +1,37 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { communityApi } from '../api/community'
-import type { CommunityCase, RankView } from '../api/community'
-import { categories, categoryText } from '../api/cases'
+import type { CommunityCase, CommunityOutcomeGroup, RankView } from '../api/community'
+import { categoryText } from '../api/cases'
 import { formatShanghai } from '../utils/time'
 
 const items = ref<CommunityCase[]>([]), cursor = ref<string | null>(null), hasMore = ref(false)
-const category = ref(''), busy = ref(true), error = ref('')
+const busy = ref(true), error = ref('')
 const ranking = ref<RankView[]>([]), rankingAsOf = ref('')
 const rankingBusy = ref(true), rankingError = ref('')
+const groups = ref<CommunityOutcomeGroup[]>([])
+const selectedTopicId = ref('')
+const groupsBusy = ref(true), groupsError = ref('')
+const visibleGroups = computed(() => selectedTopicId.value
+  ? groups.value.filter(group => group.topicId === selectedTopicId.value)
+  : groups.value.filter(group => group.outcomes.length > 0))
+
+async function loadGroups() {
+  groupsBusy.value = true
+  groupsError.value = ''
+  try {
+    groups.value = await communityApi.outcomeGroups()
+  } catch (cause) {
+    groupsError.value = cause instanceof Error ? cause.message : '保留结果加载失败，请重试'
+  } finally {
+    groupsBusy.value = false
+  }
+}
 
 async function load(more = false) {
   busy.value = true; error.value = ''
   try {
-    const page = await communityApi.list(category.value || undefined, more && cursor.value ? cursor.value : undefined)
+    const page = await communityApi.list(undefined, more && cursor.value ? cursor.value : undefined)
     items.value = more ? [...items.value, ...page.items] : page.items
     cursor.value = page.nextCursor ?? null
     hasMore.value = Boolean(page.nextCursor)
@@ -26,7 +44,7 @@ async function load(more = false) {
 async function loadRanking() {
   rankingBusy.value = true; rankingError.value = ''
   try {
-    const page = await communityApi.ranking({ category: category.value || undefined })
+    const page = await communityApi.ranking({ category: undefined })
     ranking.value = page.items
     rankingAsOf.value = page.asOf
   } catch (cause) {
@@ -35,20 +53,20 @@ async function loadRanking() {
   } finally { rankingBusy.value = false }
 }
 
-function selectCategory(value: string) {
-  category.value = value; cursor.value = null
-  void load(); void loadRanking()
-}
-onMounted(() => { void load(); void loadRanking() })
+onMounted(() => { void load(); void loadRanking(); void loadGroups() })
 </script>
 
 <template>
   <div class="home-layout case-page" data-testid="community" :aria-busy="busy">
     <header class="configuration-section case-heading"><span class="eyebrow">志愿者社区</span><h1>社区案例与固定版本评议</h1>
       <p>这里只展示已通过检查、达到三星完整度且完成脱敏的固定版本。评议中的内容不会自动改变公共画像或发布素材。</p>
-      <div class="category-filter" role="group" aria-label="按类型筛选">
-        <button class="chip" :class="{ 'chip-active': category === '' }" data-testid="community-category-all" @click="selectCategory('')">全部</button>
-        <button v-for="item in categories" :key="item.value" class="chip" :class="{ 'chip-active': category === item.value }" :data-testid="`community-category-${item.value}`" @click="selectCategory(item.value)">{{ item.label }}</button>
+      <div class="category-filter" role="group" aria-label="按原案例筛选">
+        <button class="chip" :class="{ 'chip-active': !selectedTopicId }" type="button"
+          :aria-pressed="!selectedTopicId" data-testid="community-category-all" @click="selectedTopicId = ''">全部</button>
+        <button v-for="group in groups" :key="group.topicId" class="chip"
+          :class="{ 'chip-active': selectedTopicId === group.topicId }" type="button"
+          :aria-pressed="selectedTopicId === group.topicId" data-testid="community-case-filter"
+          @click="selectedTopicId = group.topicId">{{ group.title }}</button>
       </div>
     </header>
 
@@ -77,6 +95,24 @@ onMounted(() => { void load(); void loadRanking() })
       </div>
     </section>
 
+    <p v-if="groupsBusy" class="field-help" role="status">正在读取保留结果…</p>
+    <p v-else-if="groupsError" class="load-error" role="alert" data-testid="community-outcomes-error">
+      {{ groupsError }} <button class="text-button" type="button" @click="loadGroups">重新读取保留结果</button>
+    </p>
+    <section v-for="group in visibleGroups" :key="group.topicId" class="configuration-section"
+      data-testid="community-outcome-group">
+      <div class="section-heading">
+        <h2>{{ group.title }}</h2>
+        <RouterLink :to="`/community/cases/${group.topicId}`">查看原案讨论</RouterLink>
+      </div>
+      <ul v-if="group.outcomes.length" class="community-list">
+        <li v-for="outcome in group.outcomes" :key="outcome.reviewId" class="community-card"
+          data-testid="community-outcome">{{ outcome.title }}</li>
+      </ul>
+      <p v-else class="field-help" data-testid="community-outcomes-empty">这个案例目前没有保留结果。</p>
+    </section>
+
+    <template v-if="!selectedTopicId">
     <p v-if="busy && !items.length" class="loading-state motion-pending" data-testid="community-loading" role="status">正在读取社区内容…</p>
     <section v-if="error" class="load-error" data-testid="community-error" role="alert">
       <p>{{ error }}</p><button class="button button-primary" data-testid="community-retry" :disabled="busy" @click="load(items.length > 0)">重新读取</button>
@@ -96,6 +132,7 @@ onMounted(() => { void load(); void loadRanking() })
       </li>
     </ul>
     <button v-if="hasMore && !error" class="button button-light" data-testid="community-more" :disabled="busy" :aria-busy="busy" @click="load(true)">{{ busy ? '正在读取…' : '加载更多' }}</button>
+    </template>
   </div>
 </template>
 

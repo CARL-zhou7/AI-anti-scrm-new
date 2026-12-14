@@ -90,10 +90,13 @@ async function mountDetail() {
   return view
 }
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  vi.spyOn(communityApi, 'outcomeGroups').mockResolvedValue([])
+})
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('lists community cases by fraud-scenario name and renders the weighted 7-day ranking from the ranking API', async () => {
+it('renders existing community card titles and the weighted 7-day ranking from the ranking API', async () => {
   vi.spyOn(communityApi, 'list').mockResolvedValue({
     items: [sampleCase, { ...sampleCase, topicId: '43', sources: [], unsourced: true }],
   })
@@ -107,7 +110,6 @@ it('lists community cases by fraud-scenario name and renders the weighted 7-day 
   expect(ranking).toHaveBeenCalledWith({ category: undefined })
   expect(view.findAll('[data-testid="community-item"]')).toHaveLength(2)
   expect(view.findAll('[data-testid="community-unsourced"]')).toHaveLength(1)
-  // titles are the fraud-scenario names, never internal ids or versions
   expect(view.findAll('[data-testid="community-item"] h2').map(node => node.text())).toEqual(['刷单返利诈骗', '刷单返利诈骗'])
   expect(view.get('[data-testid="community-list"]').text()).not.toContain('#42')
   const note = view.get('[data-testid="community-ranking-note"]').text()
@@ -327,15 +329,76 @@ it('shows the admin weighted ranking and pending contributions with a retry acti
   expect(view.get('[data-testid="admin-pending-note"]').text()).toContain('77')
 })
 
-it('loads both the community list and the weighted ranking for the selected category', async () => {
-  const list = vi.spyOn(communityApi, 'list').mockResolvedValue({ items: [sampleCase] })
+it.each([
+  ['the feed is empty', []],
+  ['the feed only contains categories and case text', [
+    sampleCase,
+    { ...sampleCase, topicId: '43' },
+    { ...sampleCase, topicId: '44', category: '客服退款', text: '任何案例正文都不是场景名称的依据' },
+  ]],
+] as const)('shows only All when %s', async (_description, cases) => {
+  const list = vi.spyOn(communityApi, 'list').mockResolvedValue({ items: [...cases] })
   const ranking = vi.spyOn(communityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
   const router = await at('/community')
   const view = mount(CommunityView, { global: { plugins: [signedIn(), router] } })
   await flushPromises()
-  await view.get('[data-testid="community-category-刷单返利诈骗"]').trigger('click')
+  const filters = view.get('[aria-label="按原案例筛选"]').findAll('button')
+  expect(filters.map(button => button.text())).toEqual(['全部'])
+  expect(filters[0].attributes('aria-pressed')).toBe('true')
+  expect(view.findAll('[data-testid="community-item"]')).toHaveLength(cases.length)
+  expect(list).toHaveBeenCalledExactlyOnceWith(undefined, undefined)
+  expect(ranking).toHaveBeenCalledExactlyOnceWith({ category: undefined })
+})
+
+it('selects approved case groups by ID independently of discussion pagination', async () => {
+  vi.mocked(communityApi.outcomeGroups).mockResolvedValue([
+    { topicId: '81', title: '合成记录甲', outcomes: [{ reviewId: '1', title: '时间核对' }] },
+    { topicId: '82', title: '合成记录甲', outcomes: [
+      { reviewId: '2', title: '日期补充' }, { reviewId: '3', title: '来源说明' },
+    ] },
+    { topicId: '83', title: '合成记录乙', outcomes: [] },
+  ])
+  const list = vi.spyOn(communityApi, 'list')
+    .mockResolvedValueOnce({ items: [sampleCase], nextCursor: 'discussion-page-2' })
+    .mockResolvedValueOnce({ items: [{ ...sampleCase, topicId: '84' }] })
+  vi.spyOn(communityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  const router = await at('/community')
+  const view = mount(CommunityView, { global: { plugins: [signedIn(), router] } })
   await flushPromises()
-  expect(list).toHaveBeenLastCalledWith('刷单返利诈骗', undefined)
-  expect(ranking).toHaveBeenLastCalledWith({ category: '刷单返利诈骗' })
-  expect(view.get('[data-testid="community-ranking-empty"]').text()).toContain('没有')
+
+  const chips = view.findAll('[data-testid="community-case-filter"]')
+  const outcomeTitles = () => view.findAll('[data-testid="community-outcome"]').map(card => card.text())
+  expect(chips.map(chip => chip.text())).toEqual(['合成记录甲', '合成记录甲', '合成记录乙'])
+  expect(outcomeTitles()).toEqual(['时间核对', '日期补充', '来源说明'])
+  await chips[0].trigger('click')
+  expect(outcomeTitles()).toEqual(['时间核对'])
+  await chips[1].trigger('click')
+  expect(outcomeTitles()).toEqual(['日期补充', '来源说明'])
+  expect(view.get('[data-testid="community-outcome-group"] a').attributes('href')).toBe('/community/cases/82')
+  await chips[2].trigger('click')
+  expect(outcomeTitles()).toEqual([])
+  expect(view.get('[data-testid="community-outcomes-empty"]').text()).toContain('没有保留结果')
+  expect(view.get('[data-testid="community-outcome-group"] a').attributes('href')).toBe('/community/cases/83')
+
+  await view.get('[data-testid="community-category-all"]').trigger('click')
+  await view.get('[data-testid="community-more"]').trigger('click')
+  await flushPromises()
+  expect(list).toHaveBeenLastCalledWith(undefined, 'discussion-page-2')
+  expect(view.findAll('[data-testid="community-item"]')).toHaveLength(2)
+  expect(view.findAll('[data-testid="community-case-filter"]')).toHaveLength(3)
+  expect(communityApi.outcomeGroups).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the legacy discussion entry when approved outcome groups fail to load', async () => {
+  vi.mocked(communityApi.outcomeGroups).mockRejectedValueOnce(new Error('合成读取失败'))
+  vi.spyOn(communityApi, 'list').mockResolvedValue({ items: [sampleCase] })
+  vi.spyOn(communityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  const router = await at('/community')
+  const view = mount(CommunityView, { global: { plugins: [signedIn(), router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="community-outcomes-error"]').text()).toContain('合成读取失败')
+  expect(view.get('[data-testid="community-item"]').attributes('href')).toBe('/community/cases/42')
+  await view.get('[data-testid="community-outcomes-error"] button').trigger('click')
+  await flushPromises()
+  expect(view.find('[data-testid="community-outcomes-error"]').exists()).toBe(false)
 })
