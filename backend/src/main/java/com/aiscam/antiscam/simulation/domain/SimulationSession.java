@@ -29,6 +29,9 @@ public class SimulationSession {
     private Long victimProfileId;
     @Column(name = "snapshot_schema_version", nullable = false, columnDefinition = "smallint unsigned")
     private Integer snapshotSchemaVersion;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 8)
+    private SimulationMode mode = SimulationMode.WATCH;
     @Column(name = "scenario_snapshot", nullable = false, columnDefinition = "json")
     private String scenarioSnapshot;
     @Column(name = "scammer_snapshot", nullable = false, columnDefinition = "json")
@@ -210,6 +213,10 @@ public class SimulationSession {
     public int getActualLossYuan() { return actualLossYuan; }
     public int getAdditionalPaymentCount() { return additionalPaymentCount; }
     public int getReserveReleasedYuan() { return generalReserveReleasedYuan + emergencyReserveReleasedYuan; }
+
+    public SimulationMode getMode() { return mode; }
+    public boolean isReverse() { return mode == SimulationMode.REVERSE; }
+    public void setMode(SimulationMode mode) { this.mode = mode; }
 
     public int getSnapshotSchemaVersion() { return snapshotSchemaVersion; }
     public FundsSummary getFundsSummary() {

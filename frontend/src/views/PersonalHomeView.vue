@@ -11,7 +11,7 @@ import HistoryView from './HistoryView.vue'
 
 const categories = [
   { kind: 'WATCH', label: '演绎记录', empty: '' },
-  { kind: 'REVERSE', label: '反向演练', empty: '反向演练尚未开放，开放后可在这里查看本人记录。' },
+  { kind: 'REVERSE', label: '反向演练', empty: '暂无反向演练记录' },
   { kind: 'VIDEO', label: '我的视频', empty: '暂无视频，可从已完成的观看详情生成。' },
   { kind: 'FAVORITE', label: '收藏', empty: '暂无可访问的收藏视频' },
   { kind: 'FOOTPRINT', label: '足迹', empty: '暂无足迹' },
@@ -69,12 +69,15 @@ watch([category, () => auth.account?.id], () => {
   busy.value = false
   restoreKeys.clear()
   loading.value = false
-  if (auth.account && !['WATCH', 'REVERSE', 'CONTRIBUTION', 'REVIEW'].includes(category.value.kind)) void load()
+  if (auth.account && !['WATCH', 'CONTRIBUTION', 'REVIEW'].includes(category.value.kind)) void load()
 }, { immediate: true })
 onUnmounted(() => { request++ })
 
 function destination(item: Activity) {
   if (item.kind === 'SUBMISSION') return `/cases/${item.targetId}`
+  if (item.mode === 'REVERSE') return item.status === 'RUNNING'
+    ? { path: '/simulation', query: { reverseSession: item.targetId } }
+    : `/simulations/${item.targetId}/report`
   if (item.kind === 'VIDEO' || item.kind === 'FAVORITE' || (item.kind === 'FOOTPRINT' && !item.mode)) {
     return `/me/videos/${item.targetId}`
   }
@@ -90,6 +93,10 @@ async function restore(item: TrashItem) {
   const key = restoreKeys.get(id) ?? newRequestKey()
   restoreKeys.set(id, key)
   await change(async () => { await personalHomeApi.restore(item, key) })
+}
+
+function removeReverse(id: string) {
+  if (window.confirm('将此会话移入回收站？')) void change(() => personalHomeApi.remove('SESSION', id))
 }
 
 async function change(action: () => Promise<unknown>) {
@@ -139,6 +146,8 @@ async function change(action: () => Promise<unknown>) {
           <RouterLink :to="destination(item)">{{ item.title }}</RouterLink>
           <small v-if="category.kind === 'FOOTPRINT'">{{ item.mode ? '观看详情' : '视频详情' }}</small>
           <time :datetime="item.at">{{ formatShanghai(item.at) }}</time>
+          <button v-if="item.mode === 'REVERSE' && item.status !== 'RUNNING'" class="button button-light"
+            :disabled="busy || loading" @click="removeReverse(item.targetId)">删除会话</button>
           <button v-if="category.kind === 'FAVORITE'" class="button button-light" :disabled="busy || loading"
             @click="change(() => personalHomeApi.unfavorite(item.targetId))">取消收藏</button>
         </li>

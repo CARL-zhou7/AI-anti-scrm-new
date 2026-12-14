@@ -20,9 +20,21 @@ public final class ReportEligibility {
     }
 
     private static String ruleset(SimulationSession session) {
+        return runtime(session).path("ruleset_version").asText();
+    }
+
+    public static boolean isV4Watch(SimulationSession session) {
+        return !session.isReverse() && runtime(session).path("watch_report_contract_version").asInt() == 4;
+    }
+
+    public static boolean isV4WatchPartial(SimulationSession session) {
+        return session.getStatus() == SimulationStatus.INTERRUPTED && isV4Watch(session);
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode runtime(SimulationSession session) {
         String runtime=session.getRuntimeSnapshot();
-        if (runtime==null) return null;
-        try { return JSON.readTree(runtime).path("ruleset_version").asText(); }
+        if (runtime==null) return com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+        try { return JSON.readTree(runtime); }
         catch (java.io.IOException e) { throw new IllegalStateException("Unreadable runtime snapshot",e); }
     }
 
@@ -35,7 +47,9 @@ public final class ReportEligibility {
     }
     public static boolean isEligible(SimulationSession session, long completeRounds) {
         return session.getStatus()==SimulationStatus.FINISHED
-                || isBusinessEnd(session) && supportsBusinessReport(session) && completeRounds>0;
+                || completeRounds > 0 && session.getStatus() == SimulationStatus.INTERRUPTED
+                && (session.isReverse() || isV4Watch(session)
+                || isBusinessEnd(session) && supportsBusinessReport(session));
     }
     public static boolean isLegacyExit(SimulationSession session) { return isBusinessEnd(session) && !supportsBusinessReport(session); }
     public static String endingReason(SimulationSession session) {

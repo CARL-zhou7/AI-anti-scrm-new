@@ -93,6 +93,36 @@ public class SimulationRound {
     public int getAdditionalPaymentCountTotal() { return additionalPaymentCountTotal; }
 
     public Long getId() { return id; }
+    @Column(name = "input_request_key", columnDefinition = "char(36)")
+    private String inputRequestKey;
+    @Column(name = "reverse_input_started", nullable = false)
+    private boolean reverseInputStarted;
+    @Column(name = "reverse_hint_claimed", nullable = false)
+    private boolean reverseHintClaimed;
+    @Column(name = "reverse_hint_at", columnDefinition = "datetime(3)")
+    private Instant reverseHintAt;
+    @Enumerated(EnumType.STRING) @Column(name = "reverse_ending", length = 12)
+    private ReverseEnding reverseEnding;
+
+    public void openReverseInput(Instant now) {
+        phase = RoundPhase.WAITING_USER_INPUT;
+        reverseHintAt = roundNo <= 3 ? now.plusSeconds(roundNo == 1 ? 0 : 20) : null;
+    }
+
+    public String getInputRequestKey() { return inputRequestKey; }
+    public void acceptReverseInput(String requestKey) { inputRequestKey = requestKey; phase = RoundPhase.SCAMMER_PRESENTING; }
+    public boolean isReverseInputStarted() { return reverseInputStarted; }
+    public void markReverseInputStarted() { reverseInputStarted = true; }
+    public boolean isReverseHintClaimed() { return reverseHintClaimed; }
+    public void claimReverseHint() { reverseHintClaimed = true; }
+    public Instant getReverseHintAt() { return reverseHintAt; }
+    public void resumeReverseHint(Instant pausedAt, Instant now) {
+        if (roundNo > 1 && reverseHintAt != null && reverseHintAt.isAfter(pausedAt))
+            reverseHintAt = now.plus(java.time.Duration.between(pausedAt, reverseHintAt));
+    }
+    public ReverseEnding getReverseEnding() { return reverseEnding; }
+    public void setReverseEnding(ReverseEnding ending) { this.reverseEnding = ending; }
+
     public long getSessionId() { return sessionId; }
     public int getRoundNo() { return roundNo; }
     public RoundPhase getPhase() { return phase; }

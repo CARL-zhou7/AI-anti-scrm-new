@@ -2,7 +2,7 @@
 import type { Scenario } from '../../api/types'
 // Pre-made scene animation per fixed scenario code (scene_intro_version 1); the picture never depends on editable
 // scenario text, which is overlaid from the frozen snapshot.
-defineProps<{ scenario: Scenario; frozen: boolean }>()
+defineProps<{ scenario: Scenario; frozen: boolean; reverse?: boolean }>()
 const emit = defineEmits<{ done: [] }>()
 // Scoped keyframes get a hash suffix, so match by prefix.
 function ended(event: AnimationEvent) { if (event.animationName.startsWith('scene-timeline')) emit('done') }
@@ -15,9 +15,9 @@ function ended(event: AnimationEvent) { if (event.animationName.startsWith('scen
         <rect class="desk" x="0" y="268" width="640" height="92" />
         <rect class="phone" x="250" y="70" width="140" height="240" rx="18" />
         <rect class="screen" x="262" y="92" width="116" height="190" rx="6" />
-        <g class="notice n1"><rect x="270" y="104" width="100" height="34" rx="6" /><text x="278" y="126">点赞任务 +¥5</text></g>
-        <g class="notice n2"><rect x="270" y="146" width="100" height="34" rx="6" /><text x="278" y="168">垫付返利 +¥30</text></g>
-        <g class="notice n3"><rect x="270" y="188" width="100" height="34" rx="6" /><text x="278" y="210">追加解冻 ¥800</text></g>
+        <g class="notice n1"><rect x="270" y="104" width="100" height="34" rx="6" /><text x="278" y="126">{{ reverse ? '任务信息' : '点赞任务 +¥5' }}</text></g>
+        <g class="notice n2"><rect x="270" y="146" width="100" height="34" rx="6" /><text x="278" y="168">{{ reverse ? '回报承诺' : '垫付返利 +¥30' }}</text></g>
+        <g class="notice n3"><rect x="270" y="188" width="100" height="34" rx="6" /><text x="278" y="210">{{ reverse ? '有待核实' : '追加解冻 ¥800' }}</text></g>
         <circle class="coin c1" cx="170" cy="230" r="14" /><circle class="coin c2" cx="470" cy="210" r="11" />
       </template>
       <template v-else-if="scenario.code === 'FAKE_INVESTMENT'">
@@ -25,15 +25,15 @@ function ended(event: AnimationEvent) { if (event.animationName.startsWith('scen
         <rect class="monitor" x="150" y="60" width="340" height="200" rx="10" />
         <polyline class="trend" points="175,230 220,215 260,222 300,190 340,170 380,140 420,110 465,90" />
         <g class="candles"><rect x="214" y="200" width="10" height="26" /><rect x="294" y="176" width="10" height="30" /><rect x="374" y="128" width="10" height="34" /><rect x="454" y="78" width="10" height="30" /></g>
-        <g class="alert"><rect x="230" y="112" width="180" height="56" rx="8" /><text x="246" y="146">提现需先缴纳解冻费</text></g>
+        <g class="alert"><rect x="230" y="112" width="180" height="56" rx="8" /><text x="246" y="146">{{ reverse ? '投资信息有待核实' : '提现需先缴纳解冻费' }}</text></g>
       </template>
       <template v-else>
         <rect class="desk" x="0" y="268" width="640" height="92" />
         <rect class="phone" x="250" y="60" width="140" height="250" rx="18" />
         <rect class="screen" x="262" y="82" width="116" height="200" rx="6" />
         <g class="call"><circle cx="320" cy="140" r="26" /><text x="291" y="196">陌生号码来电</text></g>
-        <g class="chat c1"><rect x="268" y="214" width="96" height="26" rx="12" /><text x="278" y="232">妈，是我…</text></g>
-        <g class="chat c2"><rect x="268" y="246" width="96" height="26" rx="12" /><text x="278" y="264">急用钱，别告诉别人</text></g>
+        <g class="chat c1"><rect x="268" y="214" width="96" height="26" rx="12" /><text x="278" y="232">{{ reverse ? '新消息' : '妈，是我…' }}</text></g>
+        <g class="chat c2"><rect x="268" y="246" width="96" height="26" rx="12" /><text x="278" y="264">{{ reverse ? '身份有待核实' : '急用钱，别告诉别人' }}</text></g>
         <circle class="ring r1" cx="320" cy="140" r="40" /><circle class="ring r2" cx="320" cy="140" r="58" />
       </template>
     </svg>

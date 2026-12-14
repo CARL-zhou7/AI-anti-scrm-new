@@ -1,5 +1,6 @@
 package com.aiscam.antiscam.report.service;
 
+import com.aiscam.antiscam.report.rules.ReportEligibility;
 import com.aiscam.antiscam.simulation.domain.*;
 import com.aiscam.antiscam.simulation.snapshot.ConfigurationSnapshots;
 import java.util.HashMap;
@@ -33,9 +34,11 @@ public class ReportContextLoader {
 
         var prompt = prompts.findById(session.getReportPromptId()).orElseThrow(() -> new IllegalStateException("Missing report prompt"));
         var savedRounds = rounds.findBySessionIdOrderByRoundNoAsc(sessionId);
-        if (!com.aiscam.antiscam.report.rules.ReportEligibility.isEligible(session,
+        if (!ReportEligibility.isEligible(session,
                 savedRounds.stream().filter(r -> r.getPhase()==RoundPhase.COMPLETE).count()))
             throw new IllegalStateException("Session is not eligible for a report");
+        boolean partial = ReportEligibility.isV4WatchPartial(session);
+        if (partial) savedRounds = savedRounds.stream().filter(r -> r.getPhase() == RoundPhase.COMPLETE).toList();
         var byRound = new HashMap<Long, List<SimulationMessage>>();
         for (var round : savedRounds) byRound.put(round.getId(), messages.findByRoundId(round.getId()));
         var row = reports.findById(sessionId).orElseThrow();
@@ -63,13 +66,17 @@ public class ReportContextLoader {
         }
         var variables = version >= 3 ? ReportContextAssembler.variablesV3(session,savedRounds,byRound,snapshots,flows) : version == 2 ? ReportContextAssembler.variablesV2(session,savedRounds,byRound,snapshots,flows)
                 : ReportContextAssembler.variables(session,savedRounds,byRound,snapshots);
-        if (version == 4 && session.getOutcomeCode() == null) {
+        if (partial) {
+            variables.put("outcome", "未形成胜负结论：" + session.getInterruptionCode().message());
+        } else if (version == 4 && session.getOutcomeCode() == null) {
             variables.put("outcome", "用户主动退出，未形成胜负结论；仅复盘已保存过程和实际资金事实，不判定胜负。");
         }
         // Schema 4 reuses the pinned REPORT template; the verdict wording is appended for this run only.
         String template = version == 4 ? prompt.getTemplateContent() + V4_RESULT_NOTE : prompt.getTemplateContent();
+        if (partial) template += V4_PARTIAL_NOTE;
+        String scriptKey = snapshots.read(session.getScammerSnapshot()).path("name").asText();
         return new ReportContext(template, variables,
-                snapshots.read(session.getScammerSnapshot()).path("name").asText(), savedRounds.size(), session.getOutcomeCode() == null ? null : ReportContextAssembler.outcomeText(session,savedRounds), version,
+                scriptKey, savedRounds.size(), session.getOutcomeCode() == null ? null : ReportContextAssembler.outcomeText(session,savedRounds), version,
                 version == 2 ? com.aiscam.antiscam.agent.AgentModels.ReportFundsSummary.from(session) : null,
                 ReportContextAssembler.quotes(savedRounds,byRound), row.getAttemptNo(),
                 version >= 3 ? com.aiscam.antiscam.agent.AgentModels.ReportFundsSummaryV3.from(session) : null);
@@ -83,5 +90,11 @@ public class ReportContextLoader {
             本场固定15轮，胜负由程序判定。若本场已产生结论，result.text 必须原样包含程序给出的胜方文字；
             若本场是用户主动退出且尚未形成胜负，result.text 必须写明“未形成胜负结论”，不得宣称骗子胜或受害者胜；
             正文可以如实描述已经发生的付款与净损失，但不得据此自行判定胜负。报告结构仍使用 contentSchemaVersion 3。
+            """;
+
+    private static final String V4_PARTIAL_NOTE = """
+
+            本场提前结束，原因以程序给出的文字为准。result.text 写明“未形成胜负结论”。
+            过程只复盘给出的完整回合。后续回合如有实际入账，单列为资金事实，不把该回合写成已完成或已呈现。
             """;
 }

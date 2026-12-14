@@ -7,6 +7,7 @@ import com.aiscam.antiscam.media.TempAudioStore;
 import com.aiscam.antiscam.report.service.ReportViewMapper;
 import com.aiscam.antiscam.report.rules.ReportEligibility;
 import com.aiscam.antiscam.simulation.domain.*;
+import com.aiscam.antiscam.simulation.web.dto.SimulationViews;
 import com.aiscam.antiscam.simulation.snapshot.ConfigurationSnapshots;
 import com.aiscam.antiscam.simulation.web.dto.SimulationViews.*;
 import java.util.Comparator;
@@ -22,7 +23,9 @@ public class SimulationStateAssembler {
     private final SimulationReportRepository reports;
     private final ConfigurationSnapshots snapshots;
     private final TempAudioStore audio;
+    private final java.time.Clock clock;
     private final SimulationTrustEventRepository trustEvents;
+    private final FundFlowRepository fundFlows;
     private final InterventionStateAssembler interventions;
     private final com.aiscam.antiscam.video.service.VideoService videoService;
 
@@ -38,11 +41,19 @@ public class SimulationStateAssembler {
         this(rounds, messages, reports, snapshots, audio, trustEvents, interventions, null);
     }
 
-    @Autowired
     public SimulationStateAssembler(SimulationRoundRepository rounds, SimulationMessageRepository messages,
             SimulationReportRepository reports, ConfigurationSnapshots snapshots, TempAudioStore audio,
             SimulationTrustEventRepository trustEvents, InterventionStateAssembler interventions,
             com.aiscam.antiscam.video.service.VideoService videoService) {
+        this(rounds, messages, reports, snapshots, audio, trustEvents, interventions, videoService, java.time.Clock.systemUTC(), null);
+    }
+
+    @Autowired
+    public SimulationStateAssembler(SimulationRoundRepository rounds, SimulationMessageRepository messages,
+            SimulationReportRepository reports, ConfigurationSnapshots snapshots, TempAudioStore audio,
+            SimulationTrustEventRepository trustEvents, InterventionStateAssembler interventions,
+            com.aiscam.antiscam.video.service.VideoService videoService, java.time.Clock clock, FundFlowRepository fundFlows) {
+        this.clock = clock;
         this.interventions = interventions;
         this.videoService = videoService;
         this.rounds = rounds;
@@ -51,6 +62,7 @@ public class SimulationStateAssembler {
         this.snapshots = snapshots;
         this.audio = audio;
         this.trustEvents = trustEvents;
+        this.fundFlows = fundFlows;
     }
 
     public State assemble(SimulationSession s) {
@@ -65,15 +77,59 @@ public class SimulationStateAssembler {
         }
         Outcome outcome = s.getStatus() == SimulationStatus.FINISHED ? outcome(s) : null;
         Interruption interruption = interruption(s);
-        ReportSummary report = reportView(s).report();
+        ReportSummary report = s.isReverse() && s.isRunning() ? null : reportView(s).report();
+        var configuration = snapshots.toConfigurationView(s.getScenarioSnapshot(), s.getScammerSnapshot(), s.getVictimSnapshot());
         return new State(s.getId().toString(), s.getStatus().name(), Long.toString(s.getStateVersion()), format(s.getStartedAt()),
                 format(s.getDeadlineAt()), format(s.getEndedAt()), s.getCurrentRoundNo(),
-                snapshots.toConfigurationView(s.getScenarioSnapshot(), s.getScammerSnapshot(), s.getVictimSnapshot()),
-                current == null ? null : liveRound(s, current), latestRisk, outcome, interruption,
+                s.isReverse() ? ReverseEducation.configuration(configuration) : configuration,
+                current == null ? null : liveRound(s, current), s.isReverse() ? null : latestRisk, outcome, interruption,
                 current == null ? null : format(current.getReadingUntil()), nextAction, s.isPaused(), format(s.getPausedAt()),
-                s.getPausedTotalMs(), report, Funds.from(s, false, snapshots.fundsV3(s)), s.getWinner(), s.getFinalTrustScore(),
+                s.getPausedTotalMs(), report, s.isReverse() ? reverseFunds() : Funds.from(s, false, snapshots.fundsV3(s)),
+                s.getWinner(), s.isReverse() ? null : s.getFinalTrustScore(),
                 s.isAdminTest() && interventions != null ? interventions.assemble(s, interventions.currentDraft(s)) : null,
-                snapshots.sceneRuleCount(s.getSceneRuleSnapshot()));
+                s.isReverse() ? 0 : snapshots.sceneRuleCount(s.getSceneRuleSnapshot()), reverseInputState(s, current));
+    }
+
+    private ReverseInputState reverseInputState(SimulationSession session, SimulationRound round) {
+        if (!session.isReverse()) return null;
+        Long delay = null;
+        if (session.isRunning() && !session.isPaused() && round != null && round.getPhase() == RoundPhase.WAITING_USER_INPUT
+                && round.getReverseHintAt() != null && !round.isReverseHintClaimed() && !round.isReverseInputStarted()) {
+            delay = Math.max(0, round.getReverseHintAt().toEpochMilli() - clock.millis());
+        }
+        return new ReverseInputState(delay, clock.millis());
+    }
+
+    private Funds reverseFunds() {
+        return new Funds(false, null, null, null, null, null, null, null, null);
+    }
+
+    public ReverseReport reverseReport(SimulationSession s) {
+        var scenario = reverseScenario(s);
+        var completed = rounds.findBySessionIdOrderByRoundNoAsc(s.getId()).stream()
+                .filter(r -> r.getPhase() == RoundPhase.COMPLETE).map(r -> {
+                    var lines = messages.findByRoundId(r.getId());
+                    String trainee = lines.stream().filter(m -> m.getSpeakerRole() == SpeakerRole.SCAMMER)
+                            .findFirst().orElseThrow().getContent();
+                    String victim = lines.stream().filter(m -> m.getSpeakerRole() == SpeakerRole.VICTIM)
+                            .findFirst().orElseThrow().getContent();
+                    String observation = ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding(), victim)
+                            + " " + ReverseEducation.observation(scenario);
+                    return new ReverseReportRound(r.getRoundNo(), trainee, publicReply(victim), observation);
+                }).toList();
+        boolean finished = s.getStatus() == SimulationStatus.FINISHED;
+        String reason = finished ? s.getCurrentRoundNo() == ReverseEnding.MAX_ROUNDS ? "ROUND_CAP" : "NATURAL_END"
+                : s.getInterruptionCode().name();
+        return new ReverseReport(finished ? "FULL" : "PARTIAL", completed.size(), reason, completed, reverseFunds(), List.of());
+    }
+
+    private com.aiscam.antiscam.content.domain.ScenarioCode reverseScenario(SimulationSession s) {
+        return com.aiscam.antiscam.content.domain.ScenarioCode.valueOf(
+                snapshots.read(s.getScenarioSnapshot()).path("scenario_code").asText());
+    }
+
+    private static String publicReply(String line) {
+        return ReverseEducation.safeReply(line) ? line : "此回应无法呈现。";
     }
 
     public SessionStateData sessionState(SimulationSession s) {
@@ -97,30 +153,41 @@ public class SimulationStateAssembler {
     }
 
     public ReportView reportView(SimulationSession s) {
+        if (s.isReverse()) {
+            var row = reports.findById(s.getId()).orElse(null);
+            if (row == null) return new ReportView(s.getId().toString(), s.getStatus().name(), null,
+                    s.isRunning() ? "SIMULATION_RUNNING" : "NO_DIALOGUE", null, null, List.of(), null,
+                    null, null, null, "REVERSE");
+            ReverseReport reverse = reverseReport(s);
+            return new ReportView(s.getId().toString(), s.getStatus().name(), ReportViewMapper.summary(row), null,
+                    outcome(s), null, List.of(), null, ending(s), null, reverse, "REVERSE");
+        }
         boolean eligible=reportEligible(s);
+        boolean partial = ReportEligibility.isV4WatchPartial(s);
         com.aiscam.antiscam.video.web.VideoViews.Video video = videoOf(s);
-        List<RiskPoint> series = eligible
-                ? rounds.findBySessionIdOrderByRoundNoAsc(s.getId()).stream().filter(SimulationRound::hasAnalysis)
+        var savedRounds = eligible ? rounds.findBySessionIdOrderByRoundNoAsc(s.getId()) : List.<SimulationRound>of();
+        List<RiskPoint> series = eligible && !partial
+                ? savedRounds.stream().filter(SimulationRound::hasAnalysis)
                         .map(r -> new RiskPoint(r.getRoundNo(), r.getRiskScore(), trustChange(s, r.getRoundNo()))).toList()
                 : List.of();
         String unavailable = eligible ? null : s.getStatus()==SimulationStatus.RUNNING ? "SIMULATION_RUNNING"
                 : ReportEligibility.isLegacyExit(s) ? "LEGACY_NO_REPORT"
-                : ReportEligibility.isBusinessEnd(s) ? "NO_DIALOGUE" : "TECHNICAL_INTERRUPT";
+                : partial || ReportEligibility.isBusinessEnd(s) ? "NO_DIALOGUE" : "TECHNICAL_INTERRUPT";
         if (unavailable != null) return new ReportView(s.getId().toString(), s.getStatus().name(), null, unavailable,
                 null, null, series, null, ending(s), video);
         var row = reports.findById(s.getId()).orElseThrow(() -> ApiException.dataInconsistent("记录状态异常，请稍后重试"));
         var report = ReportViewMapper.summary(row);
+        var narrative = partial ? savedRounds.stream().filter(r -> r.getPhase() == RoundPhase.COMPLETE).toList() : savedRounds;
         com.aiscam.antiscam.agent.AgentModels.ReportData content = null;
         if (row.getStatus() == ReportStatus.SUCCEEDED) {
             if (row.getContentSchemaVersion() >= 2) {
-                var savedRounds = rounds.findBySessionIdOrderByRoundNoAsc(s.getId());
                 var byRound = new java.util.HashMap<Long,List<SimulationMessage>>();
-                for (var round : savedRounds) byRound.put(round.getId(),messages.findByRoundId(round.getId()));
+                for (var round : narrative) byRound.put(round.getId(),messages.findByRoundId(round.getId()));
                 if (row.getContentSchemaVersion() == 4) content = ReportViewMapper.contentV4(row.getContentJson(),
                         s.getOutcomeCode() == null ? null : com.aiscam.antiscam.report.service.ReportContextAssembler.outcomeText(s,savedRounds),
                         com.aiscam.antiscam.agent.AgentModels.ReportFundsSummaryV3.from(s),
-                        com.aiscam.antiscam.report.service.ReportContextAssembler.quotes(savedRounds,byRound),
-                        s.getWinner(), s.getFinalTrustScore());
+                        com.aiscam.antiscam.report.service.ReportContextAssembler.quotes(narrative,byRound),
+                        s.getWinner(), s.getFinalTrustScore(), partial);
                 else if (row.getContentSchemaVersion() == 3) content = ReportViewMapper.contentV3(row.getContentJson(),
                         s.getOutcomeCode() == null ? null : com.aiscam.antiscam.report.service.ReportContextAssembler.outcomeText(s,savedRounds),
                         com.aiscam.antiscam.agent.AgentModels.ReportFundsSummaryV3.from(s),
@@ -129,10 +196,24 @@ public class SimulationStateAssembler {
                         com.aiscam.antiscam.agent.AgentModels.ReportFundsSummary.from(s),
                         com.aiscam.antiscam.report.service.ReportContextAssembler.quotes(savedRounds,byRound));
             } else {
-                content = ReportViewMapper.content(row.getContentJson(),rounds.findBySessionIdOrderByRoundNoAsc(s.getId()).size(),s.getOutcomeCode().displayText());
+                content = ReportViewMapper.content(row.getContentJson(),savedRounds.size(),s.getOutcomeCode().displayText());
             }
         }
-        return new ReportView(s.getId().toString(), s.getStatus().name(), report, null, outcome(s), content, series, content == null ? null : row.getContentSchemaVersion(), ending(s), video);
+        var completion = partial ? partialCompletion(s, savedRounds, narrative.size()) : null;
+        return new ReportView(s.getId().toString(), s.getStatus().name(), report, null, outcome(s), content, series,
+                content == null ? null : row.getContentSchemaVersion(), ending(s), video, null, null, completion);
+    }
+
+    private WatchReportCompletion partialCompletion(SimulationSession session, List<SimulationRound> savedRounds, int completeRounds) {
+        var roundNumbers = new java.util.HashMap<Long, Integer>();
+        for (var round : savedRounds) roundNumbers.put(round.getId(), round.getRoundNo());
+        var flows = fundFlows.findBySessionIdOrderBySequenceNoAsc(session.getId()).stream()
+                .filter(flow -> flow.getFlowType() != FundFlowType.RESERVE_RELEASE)
+                .map(flow -> new SimulationViews.FundFlow(flow.getSequenceNo(), roundNumbers.get(flow.getRoundId()),
+                        flow.getMessageId() == null ? null : flow.getMessageId().toString(),
+                        flow.getFlowType().name(), flow.getPurpose().name(), flow.getAmountYuan(),
+                        flow.getBalanceAfterYuan(), null, format(flow.getOccurredAt()))).toList();
+        return new WatchReportCompletion("PARTIAL", completeRounds, session.getInterruptionCode().name(), flows);
     }
 
     /** Read-only final-cut projection shared by the summary report and the history detail. */
@@ -144,7 +225,9 @@ public class SimulationStateAssembler {
         String url = null;
         Long duration = null;
         List<AudioSegment> segments = null;
-        if (s.isRunning() && m.getPresentationStatus() == PresentationStatus.PRESENTING) {
+        boolean reverseVictim = s.isReverse() && m.getSpeakerRole() == SpeakerRole.VICTIM;
+        if (s.isRunning() && m.getPresentationStatus() == PresentationStatus.PRESENTING
+                && (!reverseVictim || ReverseEducation.safeReply(m.getContent()))) {
             var meta = audio.meta(s.getId(), m.getId());
             if (meta.isPresent()) {
                 url = "/anti.scam/v1/simulations/" + s.getId() + "/messages/" + m.getId() + "/audio";
@@ -153,13 +236,21 @@ public class SimulationStateAssembler {
                         .map(a -> new AudioSegment(a.startMs(), a.endMs(), a.charStart(), a.charEnd())).toList();
             }
         }
-        return new LiveMessage(m.getId().toString(), roundNo, m.getSpeakerRole().name(), m.getContent(), m.getActionText(),
+        return new LiveMessage(m.getId().toString(), roundNo, m.getSpeakerRole().name(),
+                reverseVictim ? publicReply(m.getContent()) : m.getContent(), reverseVictim ? null : m.getActionText(),
                 m.getPresentationStatus().name(), format(m.getPresentationCompletedAt()), m.getPresentationErrorCode(),
                 format(m.getCreatedAt()), url, duration, segments);
     }
 
     public Analysis analysis(SimulationSession s, SimulationRound r) {
         if (!r.hasAnalysis()) return null;
+        if (s.isReverse()) {
+            String reply = messages.findByRoundIdAndSpeakerRole(r.getId(), SpeakerRole.VICTIM)
+                    .map(SimulationMessage::getContent).orElse(null);
+            return new Analysis("防范观察", ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding(), reply),
+                    ReverseEducation.observation(reverseScenario(s)), null, null, null,
+                    format(r.getAnalysisSavedAt()), format(r.getAnalysisPresentedAt()), null, null, null);
+        }
         return new Analysis(r.getFraudStage(), r.getSpeechAnalysis(), r.getMethodAnalysis(), r.getVictimPsychology(),
                 r.getRiskScore(), r.getRiskReason(), format(r.getAnalysisSavedAt()), format(r.getAnalysisPresentedAt()),
                 trustChange(s, r.getRoundNo()), r.getMethodShort(), r.getIntentShort());
@@ -191,6 +282,8 @@ public class SimulationStateAssembler {
 
     public Outcome outcome(SimulationSession s) {
         if (s.getStatus() != SimulationStatus.FINISHED) return null;
+        if (s.isReverse()) return new Outcome(s.getOutcomeCode().name(), "SCAMMER".equals(s.getWinner()) ? "你赢了" : "你输了",
+                "虚构演练结果", null, null, null, null, s.getWinner(), null);
         boolean v2 = ConfigurationSnapshots.trustV2(s);
         var round = s.getOutcomeCode().isV12() || v2 ? rounds.findBySessionIdAndRoundNo(s.getId(), s.getCurrentRoundNo()).orElse(null) : null;
         String display = v2 ? com.aiscam.antiscam.simulation.rules.OutcomeRules.displayV2(s.getOutcomeCode(),

@@ -40,7 +40,9 @@ public class SimulationController {
     public ResponseEntity<ApiResponse<State>> start(@RequestBody StartRequest body, @RequestParam MultiValueMap<String, String> query,
             Authentication auth, HttpServletRequest request) {
         PageQuery.validate(query, Set.of());
-        var result = service.start(userId(auth), role(auth), request.getSession().getId(), body);
+        var result = "4".equals(request.getHeader("X-Contract-Version"))
+                ? service.start(userId(auth), role(auth), request.getSession().getId(), body, true)
+                : service.start(userId(auth), role(auth), request.getSession().getId(), body);
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .header("Cache-Control", "no-store").body(ApiResponse.ok(result.state()));
     }
@@ -97,6 +99,29 @@ public class SimulationController {
             @RequestBody PresentationReceipt body, @RequestParam MultiValueMap<String, String> query, Authentication auth) {
         PageQuery.validate(query, Set.of());
         return touched(id, service.presentAnalysis(userId(auth), id, roundNo, body));
+    }
+
+    @PostMapping(path = "/{id}/inputs", headers = "X-Contract-Version=4")
+    public ResponseEntity<ApiResponse<ReverseInputResult>> submitReverse(@PathVariable String id,
+            @RequestBody ReverseInputRequest body, Authentication auth) {
+        if (role(auth) != com.aiscam.antiscam.auth.domain.UserRole.USER)
+            throw com.aiscam.antiscam.common.error.ApiException.notFound();
+        var result = service.submitReverse(userId(auth), id, body);
+        return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK)
+                .header("Cache-Control", "no-store").body(ApiResponse.ok(result.input()));
+    }
+
+    @PostMapping(path = "/{id}/inputs/typing", headers = "X-Contract-Version=4")
+    public ResponseEntity<ApiResponse<Void>> reverseTyping(@PathVariable String id, @RequestBody ReverseRoundRequest body,
+            Authentication auth) {
+        service.markReverseTyping(userId(auth), id, body);
+        return noStore(null);
+    }
+
+    @PostMapping(path = "/{id}/inputs/hint", headers = "X-Contract-Version=4")
+    public ResponseEntity<ApiResponse<ReverseHint>> reverseHint(@PathVariable String id, @RequestBody ReverseHintRequest body,
+            Authentication auth) {
+        return noStore(service.claimReverseHint(userId(auth), id, body));
     }
 
     @PostMapping("/{id}/exit")

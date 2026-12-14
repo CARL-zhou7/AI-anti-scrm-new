@@ -65,7 +65,8 @@ class InterventionRulesTest {
     @Test
     void phaseSchemaIncludesTheReviewGate() {
         assertEquals(RoundPhase.SCAMMER_REVIEW, RoundPhase.valueOf("SCAMMER_REVIEW"));
-        assertEquals(8, RoundPhase.values().length, "one review phase is added, no existing phase is removed");
+        assertEquals(RoundPhase.WAITING_USER_INPUT, RoundPhase.valueOf("WAITING_USER_INPUT"));
+        assertEquals(9, RoundPhase.values().length, "WATCH phases and the REVERSE input phase coexist");
         assertEquals(InterventionMode.NONE, new SimulationSession(1, "r", 1, 1, 1, "{}", "{}", "{}", 1, 2, 3, 4,
                 "{}", NOW, NOW, "{}", 1000).getInterventionMode(), "ordinary sessions default to NONE");
         var admin = new SimulationSession(1, "r", 1, 1, 1, "{}", "{}", "{}", 1, 2, 3, 4, "{}", NOW, NOW, "{}", 1000);

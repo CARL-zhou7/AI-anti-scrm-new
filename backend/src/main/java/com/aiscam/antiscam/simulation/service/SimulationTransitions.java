@@ -127,12 +127,17 @@ public class SimulationTransitions {
 
     public StartResult start(long userId, String httpSessionId, StartRequest req, long scenarioId, long scammerId,
             long victimId, Instant receivedAt, InterventionMode interventionMode) {
+        return start(userId, httpSessionId, req, scenarioId, scammerId, victimId, receivedAt, interventionMode, false);
+    }
+
+    public StartResult start(long userId, String httpSessionId, StartRequest req, long scenarioId, long scammerId,
+            long victimId, Instant receivedAt, InterventionMode interventionMode, boolean v4Watch) {
         users.lockById(userId).orElseThrow(ApiException::notFound);
         var existing = sessions.findByUserIdAndStartRequestId(userId, req.startRequestId());
         if (existing.isPresent()) {
             var s = existing.get();
             if (s.isDeleted()) throw ApiException.notFound();
-            if (s.getScenarioId() != scenarioId || s.getScammerProfileId() != scammerId || s.getVictimProfileId() != victimId) {
+            if (s.getMode() != req.selectedMode() || s.getScenarioId() != scenarioId || s.getScammerProfileId() != scammerId || s.getVictimProfileId() != victimId) {
                 throw ApiException.idempotencyConflict();
             }
             return new StartResult(false, assembler.assemble(s));
@@ -146,7 +151,14 @@ public class SimulationTransitions {
         if (!scammer.isEnabled() || !victim.isEnabled()) throw ApiException.profileUnavailable();
         for (String key : new String[]{scammer.getAvatarKey(), scammer.getSpeakingAvatarKey(), victim.getAvatarKey(),
                 victim.getSpeakingAvatarKey()}) {
-            try { avatars.load(key); } catch (ApiException e) { throw ApiException.dataInconsistent("记录状态异常，请稍后重试"); }
+            try {
+                avatars.load(key);
+            } catch (ApiException e) {
+                if (e.getCause() instanceof java.nio.file.AccessDeniedException) {
+                    throw new ApiException(503, "SERVICE_UNAVAILABLE", "演绎头像暂不可读取，请稍后重试");
+                }
+                throw ApiException.dataInconsistent("记录状态异常，请稍后重试");
+            }
         }
         Map<PromptType, AgentPrompt> active = new EnumMap<>(PromptType.class);
         for (AgentPrompt p : prompts.findActive()) {
@@ -160,12 +172,13 @@ public class SimulationTransitions {
                 snapshots.scenario(scenario), snapshots.scammer(scammer), snapshots.victim(victim, scenario.getScenarioCode()),
                 active.get(PromptType.SCAMMER).getId(), active.get(PromptType.VICTIM).getId(),
                 active.get(PromptType.NARRATOR).getId(), active.get(PromptType.REPORT).getId(),
-                snapshots.write(runtimeSnapshot(voicePair, policy)), calibrated.startedAt(), calibrated.receivedAt(),
+                snapshots.write(runtimeSnapshot(voicePair, policy, req.selectedMode(), v4Watch)), calibrated.startedAt(), calibrated.receivedAt(),
                 snapshots.write(calibrated.evidenceJson()), victim.getAvailableFundsYuan(), V14_SESSION);
         session.initializeReserveTotals(victim.getGeneralReserveFundsYuan(), victim.getEmergencyReserveFundsYuan());
-        session.setInterventionMode(interventionMode);
+        session.setMode(req.selectedMode());
+        session.setInterventionMode(session.isReverse() ? InterventionMode.NONE : interventionMode);
         // Freeze the enabled rules of this scene once, in the fixed snapshot order; conflicts never pause a run.
-        session.freezeSceneRules(snapshots.write(sceneRules
+        if (!session.isReverse()) session.freezeSceneRules(snapshots.write(sceneRules
                 .findByScenarioCodeAndStatusOrderByVersionNoDescIdAsc(scenario.getScenarioCode().name(), 
                         com.aiscam.antiscam.simulation.domain.SceneRuleStatus.ENABLED)
                 .stream().map(r -> new com.aiscam.antiscam.simulation.snapshot.SceneRuleSnapshot(
@@ -181,7 +194,7 @@ public class SimulationTransitions {
         return new StartResult(true, state);
     }
 
-    private Map<String, Object> runtimeSnapshot(VoiceMapper.VoicePair voicePair, TrustPolicy policy) {
+    private Map<String, Object> runtimeSnapshot(VoiceMapper.VoicePair voicePair, TrustPolicy policy, SimulationMode mode, boolean v4Watch) {
         var llm = properties.getLlm();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("schema_version", 4);
@@ -191,6 +204,7 @@ public class SimulationTransitions {
         m.put("app_build", "0.1.0-v1.4-phase1");
         m.put("waiting_ruleset_version", "waiting-v1");
         m.put("ruleset_version", "PRD-V3.5");
+        if (v4Watch) m.put("watch_report_contract_version", 4);
         m.put("trust_config", Map.of("trust_ruleset_version", "trust-v3", "rounding", "HALF_UP",
                 "threshold_accept", policy.getTrustThresholdAccept(), "threshold_small", policy.getTrustThresholdSmall(),
                 "threshold_large", policy.getTrustThresholdLarge()));
@@ -202,7 +216,8 @@ public class SimulationTransitions {
                 "voice_mapping_version", voicePair.mappingVersion(), "segmentation_version", SentenceSegmenter.VERSION,
                 "animation_version", "1", "scene_intro_version", "1", "tts_provider", properties.getTts().getProvider()));
         // V1.4 has no business deadline: only the reading stay and per-step technical timeouts remain.
-        m.put("pacing_config", Map.of("min_rounds", 15, "max_rounds", 15,
+        m.put("pacing_config", Map.of("min_rounds", mode == SimulationMode.REVERSE ? 1 : 15,
+                "max_rounds", mode == SimulationMode.REVERSE ? ReverseEnding.MAX_ROUNDS : 15,
                 "max_regenerations", 2, "line_target_chars", 50, "analysis_target_chars", 40, "scene_intro_max_ms", 15_000,
                 "cards_max_ms", 8_000, "reading_ms", READING_MS,
                 "llm_call_timeout_ms", properties.getLlm().getCallTimeoutMs()));
@@ -227,7 +242,7 @@ public class SimulationTransitions {
         Instant now = now();
         if (DeadlineCalculator.isExpired(s, now)) { convergeDeadline(s, now); return result(IGNORED_TERMINAL, s); }
         if (!completed) { interruptLocked(s, InterruptionCode.MEDIA_FAILED, now); return result(APPLIED, s); }
-        var round = rounds.saveAndFlush(new SimulationRound(s.getId(), 1, now, s.getFundsSummary()));
+        var round = openRound(s, 1, now);
         s.enterRound(1);
         if (!s.isPaused()) {
             hub.publishAfterCommit(new SimulationEvent("round.started", s.getId(), s.getStateVersion(), assembler.roundStarted(s, round)));
@@ -310,11 +325,73 @@ public class SimulationTransitions {
                 || roundNo >= com.aiscam.antiscam.simulation.rules.SimulationRuleset.maxRounds(s)) return false;
         var round = rounds.findBySessionIdAndRoundNo(sessionId, roundNo).orElseThrow();
         if (round.getPhase() != RoundPhase.COMPLETE || round.getReadingUntil() == null || round.getReadingUntil().isAfter(now)) return false;
-        var next = rounds.saveAndFlush(new SimulationRound(sessionId, roundNo + 1, now, s.getFundsSummary()));
+        var next = openRound(s, roundNo + 1, now);
         s.enterRound(roundNo + 1);
         hub.publishAfterCommit(new SimulationEvent("round.started", sessionId, s.getStateVersion(), assembler.roundStarted(s, next)));
         afterCommitChanged(sessionId);
         return true;
+    }
+
+    private SimulationRound openRound(SimulationSession session, int roundNo, Instant now) {
+        var round = new SimulationRound(session.getId(), roundNo, now, session.getFundsSummary());
+        if (session.isReverse()) round.openReverseInput(now);
+        return rounds.saveAndFlush(round);
+    }
+
+    public record InputAcceptance(boolean created, ReverseInputResult input) {}
+
+    public InputAcceptance submitReverse(long userId, long sessionId, int roundNo, String key, String version, String text) {
+        var session = lockReverse(sessionId, userId);
+        var replay = rounds.findBySessionIdAndInputRequestKey(sessionId, key).orElse(null);
+        if (replay != null) {
+            var saved = messages.findByRoundIdAndSpeakerRole(replay.getId(), SpeakerRole.SCAMMER).orElseThrow();
+            if (replay.getRoundNo() != roundNo || !saved.getContent().equals(text))
+                throw new ApiException(409, "IDEMPOTENCY_CONFLICT", "同一个提交标识只能用于原轮次和原台词");
+            return new InputAcceptance(false, new ReverseInputResult(saved.getId().toString(), roundNo));
+        }
+        var round = rounds.findBySessionIdAndRoundNo(sessionId, roundNo).orElseThrow(ApiException::stageConflict);
+        if (round.getInputRequestKey() != null)
+            throw new ApiException(409, "ROUND_ALREADY_SUBMITTED", "本轮已提交");
+        if (!acceptsReverseInput(session, round) || !Long.toString(session.getStateVersion()).equals(version))
+            throw ApiException.stageConflict();
+
+        var saved = messages.saveAndFlush(new SimulationMessage(round.getId(), SpeakerRole.SCAMMER, text, null, null, now()));
+        round.acceptReverseInput(key);
+        session.bumpVersion();
+        afterCommitChanged(sessionId);
+        return new InputAcceptance(true, new ReverseInputResult(saved.getId().toString(), roundNo));
+    }
+
+    public void markReverseTyping(long userId, long sessionId, int roundNo) {
+        var session = lockReverse(sessionId, userId);
+        if (roundNo < 2 || roundNo > 3 || roundNo != session.getCurrentRoundNo()) return;
+        var round = rounds.findBySessionIdAndRoundNo(sessionId, roundNo).orElseThrow();
+        if (session.isRunning() && round.getPhase() == RoundPhase.WAITING_USER_INPUT) round.markReverseInputStarted();
+    }
+
+    public ReverseHint claimReverseHint(long userId, long sessionId, int roundNo, boolean presented) {
+        var session = lockReverse(sessionId, userId);
+        if (roundNo != session.getCurrentRoundNo()) return new ReverseHint(null);
+        var round = rounds.findBySessionIdAndRoundNo(sessionId, roundNo).orElseThrow();
+        if (!acceptsReverseInput(session, round) || round.getReverseHintAt() == null || round.isReverseHintClaimed()
+                || round.isReverseInputStarted() || round.getReverseHintAt().isAfter(now())) return new ReverseHint(null);
+        if (presented) {
+            round.claimReverseHint();
+            return new ReverseHint(null);
+        }
+        var code = ScenarioCode.valueOf(snapshots.read(session.getScenarioSnapshot()).path("scenario_code").asText());
+        return new ReverseHint(ReverseEducation.hint(code, roundNo));
+    }
+
+    private boolean acceptsReverseInput(SimulationSession session, SimulationRound round) {
+        return session.isRunning() && !session.isPaused() && round.getRoundNo() == session.getCurrentRoundNo()
+                && round.getPhase() == RoundPhase.WAITING_USER_INPUT;
+    }
+
+    private SimulationSession lockReverse(long sessionId, long userId) {
+        var session = lockOwned(sessionId, userId);
+        if (!session.isReverse()) throw new ApiException(409, "MODE_CONFLICT", "此操作仅适用于反向演绎");
+        return session;
     }
 
     /** Saves a validated role line as PENDING (audio not ready yet). Returns the message id, or null if stale. */
@@ -323,6 +400,7 @@ public class SimulationTransitions {
         Instant now = now();
         if (!runnable(s, now) || s.getCurrentRoundNo() != roundNo) return null;
         var round = rounds.findBySessionIdAndRoundNo(sessionId, roundNo).orElseThrow();
+        if (s.isReverse() && role == SpeakerRole.SCAMMER) return null;
         RoundPhase expected = role == SpeakerRole.SCAMMER ? RoundPhase.SCAMMER_GENERATING : RoundPhase.VICTIM_GENERATING;
         if (round.getPhase() != expected || messages.findByRoundIdAndSpeakerRole(round.getId(), role).isPresent()) return null;
         return saveMessageLocked(s, round, role, content, action, internalNote, claimedRefundYuan, fundActions, roundNo, now);
@@ -333,6 +411,20 @@ public class SimulationTransitions {
             String action, String internalNote, Integer claimedRefundYuan, List<FundAction> fundActions, int roundNo,
             Instant now) {
         long sessionId = s.getId();
+        if (s.isReverse()) {
+            if (!ReverseEducation.safeReply(content) || action != null || claimedRefundYuan != null || !fundActions.isEmpty())
+                throw new com.aiscam.antiscam.agent.AgentCallException(
+                        com.aiscam.antiscam.agent.AgentCallException.Category.DIALOGUE, true, "Unsupported reverse response");
+            var message = messages.saveAndFlush(new SimulationMessage(round.getId(), role, content, null, null, now));
+            boolean preparing = roundNo > 1 && rounds.findBySessionIdAndRoundNo(sessionId, roundNo - 1)
+                    .map(r -> r.getReverseEnding() == ReverseEnding.PRE_CLOSE).orElse(false);
+            // No independently verified progress event exists in the reverse text flow.
+            round.setReverseEnding(ReverseEnding.settle(roundNo, preparing, ReverseEducation.explicitEnd(message.getContent()),
+                    ReverseEnding.PRE_CLOSE.name().equals(internalNote)));
+            round.setPhase(RoundPhase.VICTIM_PRESENTING);
+            s.bumpVersion();
+            return message.getId();
+        }
         var context = fundsContext(s);
         if (role == SpeakerRole.SCAMMER && context != null) context = context.withGuidance(null);
         var priorLines = rounds.findBySessionIdOrderByRoundNoAsc(sessionId).stream().filter(r -> r.getRoundNo() < roundNo)
@@ -627,7 +719,7 @@ public class SimulationTransitions {
             var message = messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.VICTIM).orElseThrow();
             trustEvents.record(sessionId, roundNo, message.getId(), s.getStateVersion(), j.attitudeEvents());
         }
-        if (!j.waitingUpdates().isEmpty()) {
+        if (!s.isReverse() && !j.waitingUpdates().isEmpty()) {
             var message=messages.findByRoundIdAndSpeakerRole(round.getId(),SpeakerRole.VICTIM).orElseThrow();
             waiting.recordVictim(s,roundNo,message,j.waitingUpdates());
         }
@@ -694,6 +786,7 @@ public class SimulationTransitions {
         long credit = s.settlePause(now);
         if (s.getCurrentRoundNo() > 0) {
             var round = rounds.findBySessionIdAndRoundNo(sessionId, s.getCurrentRoundNo()).orElseThrow();
+            if (s.isReverse()) round.resumeReverseHint(pausedAt, now);
             if (com.aiscam.antiscam.simulation.rules.SimulationRuleset.isV35(s)) {
                 // V1.4 restores the reading stay that was left when the pause started, without a 300 s cap.
                 Instant readingUntil = round.getReadingUntil();
@@ -726,6 +819,13 @@ public class SimulationTransitions {
     }
 
     private OutcomeRules.Decision decide(SimulationSession s, SimulationRound round, boolean expired) {
+        if (s.isReverse()) {
+            if (round.getRoundNo() != ReverseEnding.MAX_ROUNDS
+                    && (round.getReverseEnding() != ReverseEnding.END
+                    || messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.VICTIM)
+                            .filter(m -> ReverseEducation.explicitEnd(m.getContent())).isEmpty())) return null;
+            return OutcomeRules.settledV35(s.getCurrentTrustScore(), 0, "反向演绎结束");
+        }
         if (com.aiscam.antiscam.simulation.rules.SimulationRuleset.isV35(s)) {
             // V1.4 always runs 15 rounds; the model's candidate is ignored and the program decides the verdict.
             return OutcomeRules.decideV35(round.getRoundNo(),
@@ -789,7 +889,8 @@ public class SimulationTransitions {
         } else {
             s.finish(decision.outcome(), decision.reason(), decision.limitReason(), now);
         }
-        em.persist(SimulationReport.pending(s.getId(), now, snapshots.read(s.getRuntimeSnapshot()).path("report_content_schema_version").asInt(1)));
+        if (s.isReverse()) persistReverseReport(s, now);
+        else em.persist(SimulationReport.pending(s.getId(), now, snapshots.read(s.getRuntimeSnapshot()).path("report_content_schema_version").asInt(1)));
         em.flush();
         State state = assembler.assemble(s);
         hub.publishAfterCommit(new SimulationEvent("session.finished", s.getId(), s.getStateVersion(), state));
@@ -802,13 +903,20 @@ public class SimulationTransitions {
     private void interruptLocked(SimulationSession s, InterruptionCode code, Instant now) {
         s.settlePause(now);
         s.interrupt(code, now);
-        if (ReportEligibility.isBusinessEnd(s) && ReportEligibility.supportsBusinessReport(s)
-                && ReportEligibility.isEligible(s,rounds.countBySessionIdAndPhase(s.getId(),RoundPhase.COMPLETE)))
+        if (s.isReverse()) {
+            if (rounds.countBySessionIdAndPhase(s.getId(), RoundPhase.COMPLETE) > 0) persistReverseReport(s, now);
+        } else if (ReportEligibility.isEligible(s, rounds.countBySessionIdAndPhase(s.getId(), RoundPhase.COMPLETE))) {
             em.persist(SimulationReport.pending(s.getId(),now,snapshots.read(s.getRuntimeSnapshot()).path("report_content_schema_version").asInt(1)));
+        }
         em.flush();
         hub.publishAfterCommit(new SimulationEvent("session.interrupted", s.getId(), s.getStateVersion(), assembler.assemble(s)));
         long id = s.getId();
         SimulationEventHub.afterCommit(() -> signals.getObject().terminated(id, true));
+    }
+
+    private void persistReverseReport(SimulationSession session, Instant now) {
+        var content = assembler.reverseReport(session);
+        em.persist(SimulationReport.completedReverse(session.getId(), now, snapshots.write(content)));
     }
 
     private boolean runnable(SimulationSession s, Instant now) {

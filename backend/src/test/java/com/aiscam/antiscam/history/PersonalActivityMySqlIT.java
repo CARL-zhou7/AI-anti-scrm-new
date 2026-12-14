@@ -60,7 +60,7 @@ class PersonalActivityMySqlIT {
         var flyway = Flyway.configure().dataSource(source).load();
         flyway.migrate();
         flyway.validate();
-        assertEquals("71", flyway.info().current().getVersion().getVersion());
+        assertEquals("72", flyway.info().current().getVersion().getVersion());
         assertEquals("旧结构原文", jdbc.queryForObject("""
                 SELECT content_json->>'$.summary' FROM simulation_report WHERE session_id=11
                 """, String.class));
@@ -70,6 +70,21 @@ class PersonalActivityMySqlIT {
         when(history.detail(701, "11", false)).thenReturn(detail);
         when(history.detail(702, "11", false)).thenThrow(ApiException.notFound());
         var service = new PersonalActivityService(new NamedParameterJdbcTemplate(source), history);
+        insertSession(jdbc, 14, 701, "甲的反向记录");
+        jdbc.update("UPDATE simulation_session SET mode='REVERSE' WHERE id=14");
+        var reverse = service.list(701, REVERSE, null, 20).items().getFirst();
+        assertEquals("14", reverse.targetId());
+        assertEquals("REVERSE", reverse.mode());
+        assertEquals("INTERRUPTED", reverse.status());
+        assertTrue(service.list(702, REVERSE, null, 20).items().isEmpty());
+        assertThrows(ApiException.class, () -> service.openWatch(701, "14"));
+        var lifecycle = new PersonalAssetLifecycle(jdbc, new VideoObjectStore(temp.resolve("reverse")));
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        var trash = tx.execute(t -> lifecycle.delete(701, PersonalAssetLifecycle.Kind.SESSION, "14"));
+        assertTrue(service.list(701, REVERSE, null, 20).items().isEmpty());
+        tx.execute(t -> lifecycle.restore(701, PersonalAssetLifecycle.Kind.SESSION, "14", trash.deletedAt(),
+                UUID.randomUUID().toString()));
+        assertEquals("14", service.list(701, REVERSE, null, 20).items().getFirst().targetId());
 
         var first = service.list(701, WATCH, null, 1);
         assertEquals("12", first.items().getFirst().targetId());
@@ -161,7 +176,7 @@ class PersonalActivityMySqlIT {
         var flyway = Flyway.configure().dataSource(source).load();
         flyway.migrate();
         flyway.validate();
-        assertEquals("71", flyway.info().current().getVersion().getVersion());
+        assertEquals("72", flyway.info().current().getVersion().getVersion());
         var jdbc = new JdbcTemplate(source);
         jdbc.update("""
                 INSERT INTO sys_user(id,username,password_hash,role) VALUES (701,'testA','fixture','USER'), (702,'testB','fixture','USER')

@@ -91,10 +91,15 @@ public final class ReportViewMapper {
      */
     public static AgentModels.ReportContentV4 contentV4(String json, String outcome, AgentModels.ReportFundsSummaryV3 funds,
             java.util.Map<Integer, java.util.List<String>> quotes, String winning, Integer finalTrustScore) {
+        return contentV4(json, outcome, funds, quotes, winning, finalTrustScore, false);
+    }
+
+    public static AgentModels.ReportContentV4 contentV4(String json, String outcome, AgentModels.ReportFundsSummaryV3 funds,
+            java.util.Map<Integer, java.util.List<String>> quotes, String winning, Integer finalTrustScore, boolean partial) {
         try {
             var c=AgentOutputValidator.reportV4(AgentOutputParser.reportV3(json),outcome,funds,quotes);
             return new AgentModels.ReportContentV4(4,
-                    new AgentModels.ReportResult(text(c.result().text()),text(c.result().reason())),winning,finalTrustScore,
+                    partial ? null : new AgentModels.ReportResult(text(c.result().text()),text(c.result().reason())),winning,finalTrustScore,
                     text(c.summary()),
                     c.keyNodes().stream().map(node -> new AgentModels.ReportKeyNode(node.roundNo(),node.quote(),text(node.analysis()),text(node.title()))).toList(),
                     c.preventionAdvice().stream().map(ReportViewMapper::text).toList(),c.fundsSummary());

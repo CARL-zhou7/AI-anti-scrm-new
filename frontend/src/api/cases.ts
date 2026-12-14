@@ -28,7 +28,7 @@ export interface CaseAssistDraft {
   category: string; text: string; sources: SourceInput[]
   reportedAmountYuan?: number | null; summary: string
 }
-export interface Activity { kind: string; targetId: string; title: string; at: string; contractVersion: number; mode?: 'WATCH' | 'REVERSE' }
+export interface Activity { kind: string; targetId: string; title: string; at: string; contractVersion: number; mode?: 'WATCH' | 'REVERSE'; status?: 'RUNNING' | 'FINISHED' | 'INTERRUPTED' }
 export interface ActivityPage { items: Activity[]; nextCursor?: string }
 export interface Appeal {
   issueId: string; kind: string; targetId: string; reason: string; status: string; version: string
