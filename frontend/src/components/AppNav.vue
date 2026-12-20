@@ -37,6 +37,7 @@ async function logout() {
       <span>知诈<small>AI 反诈情景推演</small></span>
     </RouterLink>
     <nav v-if="auth.account?.role === 'USER'" aria-label="主导航">
+      <RouterLink to="/chat">聊天</RouterLink>
       <RouterLink to="/home">首页</RouterLink><RouterLink to="/configuration">开始体验</RouterLink><RouterLink to="/me">个人主页</RouterLink><RouterLink to="/cases">我的投稿</RouterLink><RouterLink v-if="volunteerId === auth.account?.id" to="/community" data-testid="nav-community">社区评议</RouterLink>
     </nav>
     <div v-if="auth.account" class="account-actions"><span class="username">{{ auth.account.username }}</span>

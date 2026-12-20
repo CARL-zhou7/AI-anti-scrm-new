@@ -1,7 +1,7 @@
 package com.aiscam.antiscam.volunteer.submission;
 
 /** ASR is not configured or is not authorized; retrying cannot help until an operator fixes the provider. */
-class TranscriptionUnavailableException extends RuntimeException {
+public class TranscriptionUnavailableException extends RuntimeException {
     private final String code;
 
     TranscriptionUnavailableException(String code, String message) {

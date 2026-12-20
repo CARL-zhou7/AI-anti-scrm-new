@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
  * Alibaba Cloud Model Studio (Bailian) Qwen-Audio-ASR synchronous adapter.
  * Audio is sent as a Base64 data URI; no public URL or shared bucket is required.
  */
-final class QwenAsrClient implements TranscriptionClient {
+public final class QwenAsrClient implements TranscriptionClient {
     private static final URI PATH = URI.create("/api/v1/services/aigc/multimodal-generation/generation");
     private static final long MAX_RESPONSE_BYTES = 2L * 1024 * 1024;
     private static final Set<String> FORMATS = Set.of("wav", "mp3", "m4a", "mp4", "webm");
@@ -33,7 +33,7 @@ final class QwenAsrClient implements TranscriptionClient {
     private final Duration timeout;
     private final HttpClient http;
 
-    QwenAsrClient(String baseUrl, String model, String apiKey, ObjectMapper mapper, Duration timeout) {
+    public QwenAsrClient(String baseUrl, String model, String apiKey, ObjectMapper mapper, Duration timeout) {
         if (baseUrl == null || baseUrl.isBlank()) throw new IllegalArgumentException("ASR base URL is required");
         if (apiKey == null || apiKey.isBlank()) throw new IllegalArgumentException("ASR API key is required");
         if (model == null || model.isBlank()) throw new IllegalArgumentException("ASR model is required");
@@ -56,6 +56,10 @@ final class QwenAsrClient implements TranscriptionClient {
         } catch (IOException ex) {
             throw new AsrException("ASR_AUDIO_UNREADABLE", "Audio file could not be read", true);
         }
+        return transcribe(bytes, mimeType);
+    }
+
+    public String transcribe(byte[] bytes, String mimeType) {
         String format = format(mimeType);
         String data = "data:" + mimeType + ";base64," + Base64.getEncoder().encodeToString(bytes);
         ObjectNode body = mapper.createObjectNode();

@@ -7,11 +7,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Finds a real ffmpeg binary: configured path first, then PATH. Nothing is ever installed automatically. */
-final class FfmpegLocator {
+public final class FfmpegLocator {
     private FfmpegLocator() {}
 
     static Path locate(VideoProperties properties) {
-        String configured = properties.getFfmpegPath();
+        return locate(properties.getFfmpegPath());
+    }
+
+    public static Path locate(String configured) {
         if (configured != null && !configured.isBlank()) {
             Path path = Path.of(configured);
             if (Files.isDirectory(path)) {

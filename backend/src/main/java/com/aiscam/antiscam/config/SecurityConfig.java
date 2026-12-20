@@ -43,6 +43,7 @@ public class SecurityConfig {
     SecurityFilterChain security(HttpSecurity http, ObjectMapper mapper,
             LoginSessions sessions) throws Exception {
         http.csrf(c -> c.csrfTokenRepository(sessions)
+                        .ignoringRequestMatchers("/anti.scam/v1/chat/rtc/recording-callback")
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
                 .securityContext(c -> c.securityContextRepository(sessions))
                 .authorizeHttpRequests(a -> a
@@ -51,6 +52,7 @@ public class SecurityConfig {
                         .requestMatchers(req -> req.getRequestURI().contains("..")
                                 || req.getRequestURI().contains("\\") || req.getRequestURI().indexOf('\0') >= 0).denyAll()
                         .requestMatchers("/anti.scam/v1/auth/csrf", "/anti.scam/v1/auth/login").permitAll()
+                        .requestMatchers("/anti.scam/v1/chat/rtc/recording-callback").permitAll()
                         .requestMatchers("/anti.scam/v1/shared-videos/*/visits").hasRole("USER")
                         // V4: the anonymous share link is the only public media entry; the controller validates the token.
                         .requestMatchers(org.springframework.http.HttpMethod.GET,
@@ -65,6 +67,7 @@ public class SecurityConfig {
                                 "/anti.scam/v1/me/trash", "/anti.scam/v1/videos/*/favorite",
                                 "/anti.scam/v1/videos/*/visits", "/anti.scam/v1/videos/*/saved-media").hasRole("USER")
                         .requestMatchers("/anti.scam/v1/community/**", "/anti.scam/v1/reviews/**").hasRole("USER")
+                        .requestMatchers("/anti.scam/v1/chat/**", "/anti.scam/v1/conversation-analyses/**").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/scenarios",
                                 "/anti.scam/v1/scammer-profiles/**", "/anti.scam/v1/victim-profiles/**",
                                 "/anti.scam/v1/avatars/**").hasAnyRole("USER", "ADMIN")
