@@ -33,7 +33,11 @@ export interface RevisionAssistQuestion { text: string; formalIndex: number }
 export interface RevisionAssistStart { questions: RevisionAssistQuestion[]; note: string }
 export interface RevisionAssistAnswer { question: string; answer: string }
 export interface RevisionAssistSuggestion { text: string; summary: string }
-export interface Activity { kind: string; targetId: string; title: string; at: string; contractVersion: number; mode?: 'WATCH' | 'REVERSE'; status?: 'RUNNING' | 'FINISHED' | 'INTERRUPTED' }
+export interface Activity {
+  kind: string; targetId: string; title: string; at: string; contractVersion: number
+  mode?: 'WATCH' | 'REVERSE'; status?: 'RUNNING' | 'FINISHED' | 'INTERRUPTED'
+  topicId?: string; caseTitle?: string; caseCategory?: string
+}
 export interface ActivityPage { items: Activity[]; nextCursor?: string }
 export interface Appeal {
   issueId: string; kind: string; targetId: string; reason: string; status: string; version: string

@@ -39,6 +39,20 @@ class LlmContributionMergeModelTest {
     }
 
     @Test
+    void appliesSmallDatePatchesWithoutRegeneratingTheWholeCase() {
+        var base = new Input(1,2,"TASK_REBATE","合成案例发生于2025年12月1日，其余经过不变。",List.of(),"更正日期",List.of());
+        String patch = """
+            {"proposals":[{"kind":"FACT","scope":"CASE","directionKey":"timeline","evidenceRefs":[],
+            "diff":[{"field":"时间","before":"2025年12月1日","after":"2025年12月2日"}],"effect":"日期修正"}]}
+            """;
+        assertEquals("合成案例发生于2025年12月2日，其余经过不变。",model.parse(patch,base).getFirst().mergedText());
+        String emptyFullText = patch.replace("\"kind\":\"FACT\"", "\"mergedText\":\"\",\"kind\":\"FACT\"");
+        assertEquals("合成案例发生于2025年12月2日，其余经过不变。",model.parse(emptyFullText,base).getFirst().mergedText());
+        var ambiguous = new Input(1,2,"TASK_REBATE","2025年12月1日发生，记录又写2025年12月1日。",List.of(),"更正日期",List.of());
+        assertEquals("BASE_TEXT_MISMATCH",assertThrows(ContributionMergeExecutor.MergeFailure.class,()->model.parse(patch,ambiguous)).code);
+    }
+
+    @Test
     void keepsFactProposalsWithoutSimulationModes() {
         String raw = """
                 {"proposals":[{"kind":"FACT","scope":"CASE","directionKey":"amount",

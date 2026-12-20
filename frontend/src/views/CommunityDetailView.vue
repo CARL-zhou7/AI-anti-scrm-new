@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  communityApi, applicableModeText, contributionStatusText, reviewKindText, reviewStatusText,
-  type CommentView, type CommunityDetail, type JobStatus, type RankView, type ReviewView, type Vote,
+  communityApi, applicableModeText, contributionProgressText, contributionStatusText, reviewKindText, reviewStatusText, verificationText,
+  type CommentView, type CommunityDetail, type CommunityProposal, type CommunityBranch, type CommunityRevision,
+  type ContributionBody, type JobStatus, type RankView, type ReviewView, type Vote,
 } from '../api/community'
 import { useAuthStore } from '../stores/auth'
 import { categoryText } from '../api/cases'
 import { formatShanghai } from '../utils/time'
 import { condenseSegments, wordDiff, type DiffSegment } from '../utils/wordDiff'
+import CommunityNotices from '../components/CommunityNotices.vue'
 
-type Tab = 'home' | 'discussion' | 'contribute' | 'reviews'
+type Tab = 'home' | 'discussion' | 'contribute' | 'reviews' | 'branches' | 'versions'
 
 const route = useRoute()
 const topicId = String(route.params.id)
@@ -27,6 +29,23 @@ const commentText = ref(''), commentBusy = ref(false), commentError = ref('')
 const contributionText = ref(''), contributionRefs = ref<string[]>([]), sourceCommentId = ref<string | null>(null)
 const contributionBusy = ref(false), contributionError = ref(''), contributionStatus = ref<JobStatus | null>(null)
 const contributionId = ref<string | null>(null)
+const contributions = ref<CommunityProposal[]>([]), contributionCursor = ref<string | null>(null)
+const branches = ref<CommunityBranch[]>([]), activeBranch = ref<CommunityBranch>(), revisions = ref<CommunityRevision[]>([])
+const revisionCursor = ref<string | null>(null), branchError = ref('')
+const currentRevision = ref<CommunityRevision>(), compareLeft = ref(''), compareRight = ref('')
+const compared = ref<DiffSegment[]>([]), revisionSource = ref<string>(), revisesId = ref<string>()
+const proposalIntent = ref<NonNullable<ContributionBody['intent']>>('AMEND')
+const proposalTitle = ref(''), proposalCategory = ref(''), proposalReason = ref(''), sourceUrl = ref('')
+const jointIds = ref<string[]>([])
+const editedText = ref(''), originalSelection = ref(''), editing = ref(false)
+const selectedProposal = ref<CommunityProposal>(), proposalComments = ref<CommentView[]>([])
+const proposalComment = ref(''), proposalError = ref('')
+const proposalFilter = ref(''), authorFilter = ref('')
+let branchLoad = 0
+const progressBusy = ref(false), progressError = ref('')
+const reviewCursor = ref<string | null>(null), reviewsLoading = ref(false)
+let progressTimer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
 
 const voteBusy = ref<string | null>(null), voteError = ref('')
 const expandedDiffs = ref<Record<string, boolean>>({})
@@ -40,12 +59,155 @@ const otherEvidence = computed(() => detail.value?.sources ?? [])
 const heat = computed(() => rankRow.value?.score ?? '—')
 const rank = computed(() => (rankRow.value ? `#${rankRow.value.rank}` : '暂未上榜'))
 const chatMessages = computed(() => [...comments.value].reverse())
+const visibleContributions = computed(() => contributions.value.filter(item => {
+  if (activeBranch.value && item.branchId && item.branchId !== activeBranch.value.branchId
+      && item.draftBranchId !== activeBranch.value.branchId) return false
+  if (authorFilter.value && item.authorId !== authorFilter.value.trim()) return false
+  const ballots = reviews.value.filter(review => item.reviewIds.includes(review.reviewId))
+  if (proposalFilter.value === 'OPEN') return ballots.some(review => review.status === 'OPEN')
+  if (proposalFilter.value === 'ADOPTED') return ballots.some(review => review.applicationStatus === 'APPLIED')
+  if (proposalFilter.value === 'REJECTED') return ballots.some(review => review.status === 'REJECTED' || review.applicationStatus === 'REVIEW_REQUIRED')
+  if (proposalFilter.value === 'DISCUSSING') return item.status === 'SUCCEEDED' && !item.reviewIds.length
+  return true
+}))
+const caseText = computed(() => currentRevision.value?.text ?? detail.value?.published?.text ?? detail.value?.text ?? '')
+const branchReviews = computed(() => reviews.value.filter(review => !activeBranch.value || !review.branchId
+  || review.branchId === activeBranch.value.branchId || review.draftBranchId === activeBranch.value.branchId))
+const branchTree = computed(() => {
+  const ordered: { branch: CommunityBranch; depth: number }[] = []
+  function visit(parent?: string, depth = 0) {
+    for (const branch of branches.value.filter(item => (item.parentBranchId ?? undefined) === parent)) {
+      ordered.push({ branch, depth })
+      visit(branch.branchId, depth + 1)
+    }
+  }
+  visit()
+  return ordered
+})
 const tabItems: Array<{ key: Tab; label: string; testid: string }> = [
   { key: 'home', label: '案例主页', testid: 'community-tab-home' },
-  { key: 'discussion', label: '讨论', testid: 'community-tab-discussion' },
-  { key: 'contribute', label: '补充与纠错', testid: 'community-tab-contribute' },
-  { key: 'reviews', label: '固定版本评议', testid: 'community-tab-reviews' },
+  { key: 'discussion', label: '社区讨论', testid: 'community-tab-discussion' },
+  { key: 'contribute', label: '共同创作', testid: 'community-tab-contribute' },
+  { key: 'branches', label: '案例分支', testid: 'community-tab-branches' },
+  { key: 'versions', label: '版本记录', testid: 'community-tab-versions' },
 ]
+
+async function loadBranches() {
+  try {
+    branches.value = (await communityApi.branches(topicId)).items
+    const branch = branches.value.find(item => item.branchId === (activeBranch.value?.branchId ?? route.query.branch))
+      ?? branches.value.find(item => !item.parentRevisionId)
+    if (branch) await chooseBranch(branch)
+  } catch (cause) { branchError.value = cause instanceof Error ? cause.message : '分支读取失败' }
+}
+
+async function chooseBranch(branch: CommunityBranch) {
+  const request = ++branchLoad
+  activeBranch.value = branch
+  currentRevision.value = undefined
+  revisions.value = []
+  revisionCursor.value = null
+  selectedProposal.value = undefined
+  branchError.value = ''
+  try {
+    const [page, head] = await Promise.all([
+      communityApi.revisions(branch.branchId),
+      branch.headRevisionId ? communityApi.revision(branch.headRevisionId)
+        : branch.parentRevisionId ? communityApi.revision(branch.parentRevisionId) : Promise.resolve(undefined),
+    ])
+    if (request !== branchLoad || disposed) return
+    revisions.value = page.items
+    revisionCursor.value = page.nextCursor ?? null
+    currentRevision.value = head
+  } catch (cause) {
+    if (request === branchLoad) branchError.value = cause instanceof Error ? cause.message : '版本读取失败'
+  }
+}
+
+async function loadMoreRevisions() {
+  const branch = activeBranch.value
+  const cursor = revisionCursor.value
+  if (!branch || !cursor) return
+  const request = branchLoad
+  try {
+    const page = await communityApi.revisions(branch.branchId, cursor)
+    if (request !== branchLoad || revisionCursor.value !== cursor || disposed) return
+    revisions.value = [...revisions.value, ...page.items]
+    revisionCursor.value = page.nextCursor ?? null
+  } catch (cause) {
+    if (request === branchLoad) branchError.value = cause instanceof Error ? cause.message : '版本读取失败'
+  }
+}
+
+async function compareRevisions() {
+  if (!compareLeft.value || !compareRight.value) return
+  try {
+    const [left, right] = await Promise.all([communityApi.revision(compareLeft.value), communityApi.revision(compareRight.value)])
+    if (left.topicId !== topicId || right.topicId !== topicId) {
+      branchError.value = '请选择同一案例的两个版本'
+      return
+    }
+    compared.value = wordDiff(left.text, right.text)
+  } catch (cause) { branchError.value = cause instanceof Error ? cause.message : '版本对比失败' }
+}
+
+async function openProposal(item: CommunityProposal) {
+  selectedProposal.value = item
+  proposalComments.value = []
+  proposalError.value = ''
+  try {
+    const current = await communityApi.proposal(item.contributionId)
+    if (selectedProposal.value?.contributionId !== item.contributionId) return
+    selectedProposal.value = current
+    if (current.status === 'SUCCEEDED') {
+      const page = await communityApi.proposalComments(item.contributionId)
+      if (selectedProposal.value?.contributionId === item.contributionId) proposalComments.value = page.items
+    }
+  } catch (cause) { proposalError.value = cause instanceof Error ? cause.message : '提议读取失败' }
+}
+
+async function openProposalById(id: string) {
+  tab.value = 'contribute'
+  const existing = contributions.value.find(item => item.contributionId === id)
+  if (existing) { await openProposal(existing); return }
+  try {
+    const proposal = await communityApi.proposal(id)
+    if (proposal.topicId !== topicId) throw new Error('该提议不属于当前案例')
+    await openProposal(proposal)
+  } catch (cause) { proposalError.value = cause instanceof Error ? cause.message : '提议读取失败' }
+}
+
+async function sendProposalComment() {
+  const id = selectedProposal.value?.contributionId
+  const text = proposalComment.value.trim()
+  if (!id || !text || commentBusy.value) return
+  commentBusy.value = true
+  try {
+    const created = await communityApi.addProposalComment(id, text)
+    if (selectedProposal.value?.contributionId === id) {
+      proposalComments.value = [created, ...proposalComments.value]
+      proposalComment.value = ''
+    }
+  } catch (cause) { proposalError.value = cause instanceof Error ? cause.message : '评论发送失败' }
+  finally { commentBusy.value = false }
+}
+
+function startEdit() {
+  const selection = window.getSelection()
+  const paragraph = document.querySelector('[data-testid="community-case-text"]')
+  originalSelection.value = paragraph?.contains(selection?.anchorNode ?? null) ? selection?.toString().trim() ?? '' : ''
+  tab.value = 'contribute'
+}
+
+function reviseProposal(item: CommunityProposal) {
+  revisesId.value = item.contributionId
+  sourceCommentId.value = null
+  proposalIntent.value = item.intent === 'FORK' ? 'FORK' : 'AMEND'
+  proposalTitle.value = item.title ?? ''
+  contributionText.value = item.text
+  if (item.editedText) { editedText.value = item.editedText; editing.value = true }
+  tab.value = 'contribute'
+}
 
 async function load() {
   loading.value = true; error.value = ''
@@ -64,15 +226,23 @@ async function load() {
     commentCursor.value = commentPage.nextCursor ?? null
     commentsHasMore.value = Boolean(commentPage.nextCursor)
     reviews.value = reviewPage.items
+    reviewCursor.value = reviewPage.nextCursor ?? null
     rankRow.value = ranking.items.find(row => row.topicId === topicId) ?? null
+    await refreshProgress()
+    await loadBranches()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '社区详情加载失败，请重试'
   } finally { loading.value = false }
+  if (typeof route.query.review === 'string' && detail.value) await openContributionReview(route.query.review)
+  if (typeof route.query.proposal === 'string' && detail.value) {
+    void openProposalById(route.query.proposal)
+  }
 }
 
 function selectTab(next: Tab) {
   tab.value = next
   if (next !== 'home') caseInfoExpanded.value = false
+  if (next !== 'home') void refreshProgress()
   if (next === 'discussion') {
     window.requestAnimationFrame(() => document.getElementById('discussion-section')?.scrollIntoView({ block: 'start' }))
     void scrollChatToBottom()
@@ -150,6 +320,17 @@ async function submitContribution() {
     const created = await communityApi.contribute(topicId, {
       baseVersionId: detail.value.versionId,
       text,
+      ...(activeBranch.value ? { branchId: activeBranch.value.branchId, intent: proposalIntent.value } : {}),
+      ...(activeBranch.value?.headRevisionId ? { baseRevisionId: activeBranch.value.headRevisionId } : {}),
+      ...(proposalTitle.value ? { title: proposalTitle.value } : {}),
+      ...(proposalCategory.value ? { category: proposalCategory.value } : {}),
+      ...(proposalReason.value ? { reason: proposalReason.value } : {}),
+      ...(originalSelection.value ? { selection: originalSelection.value } : {}),
+      ...(editing.value && editedText.value ? { editedText: editedText.value } : {}),
+      ...(revisesId.value ? { revisesId: revisesId.value } : {}),
+      ...(jointIds.value.length ? { jointIds: jointIds.value } : {}),
+      ...(revisionSource.value ? { sourceRevisionId: revisionSource.value } : {}),
+      ...(sourceUrl.value ? { sources: [{ type: 'LINK', quote: proposalReason.value || '志愿者补充来源', url: sourceUrl.value }] } : {}),
       sourceRefs: contributionRefs.value,
       ...(sourceCommentId.value ? { sourceCommentId: sourceCommentId.value } : {}),
       requestKey: crypto.randomUUID(),
@@ -159,9 +340,90 @@ async function submitContribution() {
     contributionText.value = ''
     contributionRefs.value = []
     sourceCommentId.value = null
+    revisesId.value = undefined; revisionSource.value = undefined
+    proposalTitle.value = ''; proposalReason.value = ''; sourceUrl.value = ''; originalSelection.value = ''; editing.value = false
+    editedText.value = ''; jointIds.value = []; proposalIntent.value = 'AMEND'
+    await refreshProgress()
   } catch (cause) {
     contributionError.value = cause instanceof Error ? cause.message : '建议提交失败，请重试'
   } finally { contributionBusy.value = false }
+}
+
+function scheduleProgressRefresh() {
+  clearTimeout(progressTimer)
+  if (!disposed && contributions.value.some(item =>
+    ['QUEUED', 'RUNNING'].includes(item.status) && item.jobStatus !== null
+    && !['FAILED', 'CANCELLED'].includes(item.jobStatus))) {
+    progressTimer = setTimeout(() => { void refreshProgress() }, 3000)
+  }
+}
+
+async function refreshProgress() {
+  if (progressBusy.value || disposed) return
+  progressBusy.value = true; progressError.value = ''
+  try {
+    const [contributionPage, reviewPage] = await Promise.all([
+      communityApi.contributions(topicId), communityApi.reviews(topicId),
+    ])
+    if (disposed) return
+    contributions.value = contributionPage.items
+    contributionCursor.value = contributionPage.nextCursor ?? null
+    reviews.value = reviewPage.items
+    reviewCursor.value = reviewPage.nextCursor ?? null
+    const submitted = contributionPage.items.find(item => item.contributionId === contributionId.value)
+    if (submitted) contributionStatus.value = submitted.status
+  } catch (cause) {
+    progressError.value = cause instanceof Error ? cause.message : '处理进度读取失败，请重试'
+  } finally {
+    progressBusy.value = false
+    scheduleProgressRefresh()
+  }
+}
+
+async function loadMoreContributions() {
+  if (!contributionCursor.value || progressBusy.value) return
+  progressBusy.value = true
+  try {
+    const page = await communityApi.contributions(topicId, contributionCursor.value)
+    contributions.value = [...contributions.value, ...page.items]
+    contributionCursor.value = page.nextCursor ?? null
+  } catch (cause) {
+    progressError.value = cause instanceof Error ? cause.message : '更多建议读取失败，请重试'
+  } finally { progressBusy.value = false }
+}
+
+async function loadMoreReviews() {
+  if (!reviewCursor.value || reviewsLoading.value) return
+  reviewsLoading.value = true
+  try {
+    const page = await communityApi.reviews(topicId, undefined, reviewCursor.value)
+    reviews.value = [...reviews.value, ...page.items]
+    reviewCursor.value = page.nextCursor ?? null
+  } catch (cause) {
+    voteError.value = cause instanceof Error ? cause.message : '更多评议读取失败，请重试'
+  } finally { reviewsLoading.value = false }
+}
+
+async function openContributionReview(reviewId: string, refresh = false) {
+  voteError.value = ''
+  tab.value = 'reviews'
+  try {
+    if (refresh || !reviews.value.some(item => item.reviewId === reviewId)) {
+      const review = await communityApi.review(reviewId)
+      if (disposed) return
+      if (review.topicId && review.topicId !== topicId) throw new Error('该评议不属于当前案例')
+      reviews.value = reviews.value.some(item => item.reviewId === reviewId)
+        ? reviews.value.map(item => item.reviewId === reviewId ? review : item)
+        : [review, ...reviews.value]
+    }
+    const target = reviews.value.find(item => item.reviewId === reviewId)
+    const branch = branches.value.find(item => item.branchId === (target?.draftBranchId ?? target?.branchId))
+    if (branch && branch.branchId !== activeBranch.value?.branchId) await chooseBranch(branch)
+    await nextTick()
+    document.getElementById(`community-review-${reviewId}`)?.scrollIntoView({ block: 'start' })
+  } catch (cause) {
+    voteError.value = cause instanceof Error ? cause.message : '评议读取失败，请重试'
+  }
 }
 
 async function castVote(review: ReviewView, position: Vote) {
@@ -172,6 +434,7 @@ async function castVote(review: ReviewView, position: Vote) {
       ? await communityApi.withdrawVote(review.reviewId, review.frozenHash)
       : await communityApi.vote(review.reviewId, { frozenHash: review.frozenHash, position })
     reviews.value = reviews.value.map(item => (item.reviewId === updated.reviewId ? updated : item))
+    if (updated.applicationStatus === 'APPLIED') void loadBranches()
   } catch (cause) {
     voteError.value = cause instanceof Error ? cause.message : '投票操作失败，请重试'
   } finally { voteBusy.value = null }
@@ -200,11 +463,19 @@ function evidenceTypeText(type: string) {
 }
 
 onMounted(() => { void load(); window.addEventListener('scroll', collapseOnScroll, { passive: true }) })
-onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
+watch(() => route.query.review, reviewId => {
+  if (!loading.value && typeof reviewId === 'string') void openContributionReview(reviewId)
+})
+onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(progressTimer)
+  window.removeEventListener('scroll', collapseOnScroll)
+})
 </script>
 
 <template>
   <div class="home-layout case-page" data-testid="community-detail">
+    <CommunityNotices @open="notice => { if (notice.topicId === topicId) void openContributionReview(notice.reviewId, true) }" />
     <p v-if="loading" class="loading-state motion-pending" data-testid="community-detail-loading" role="status">正在读取案例…</p>
     <section v-else-if="error && !detail" class="load-error" data-testid="community-detail-error" role="alert">
       <p>{{ error }}</p>
@@ -214,7 +485,15 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
     <template v-else-if="detail">
       <header class="configuration-section case-hero">
         <p class="eyebrow">{{ category }} · 固定版本 {{ detail.versionId }} · ★{{ detail.stars ?? '—' }}</p>
-        <h1 data-testid="community-case-title">{{ category }}</h1>
+        <h1 data-testid="community-case-title">{{ detail.stats?.title ?? category }}</h1>
+        <label v-if="branches.length">当前分支
+          <select :value="activeBranch?.branchId" @change="event => { const branch = branches.find(item => item.branchId === (event.target as HTMLSelectElement).value); if (branch) void chooseBranch(branch) }">
+            <option v-for="branch in branches" :key="branch.branchId" :value="branch.branchId">{{ branch.name }}{{ branch.status === 'DRAFT' ? '（草稿）' : '' }}</option>
+          </select>
+        </label>
+        <p v-if="activeBranch" class="field-help">版本 {{ currentRevision?.revisionNo ?? '待确认' }} ·
+          {{ detail.stats?.participantCount ?? 0 }} 人参与 · 待投票 {{ branchReviews.filter(item => item.status === 'OPEN' && !item.myVote).length }} 项</p>
+        <p v-if="branchError" class="inline-error" role="alert">{{ branchError }} <button class="text-button" @click="loadBranches">重新读取分支</button></p>
         <p v-if="detail.unsourced" class="unsourced-note" data-testid="community-unsourced">
           <strong class="unsourced-badge">无来源</strong> 未核实事实，仅社区讨论
         </p>
@@ -234,8 +513,8 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
       </header>
 
       <nav class="community-tabs" role="tablist" aria-label="案例分区">
-        <button v-for="item in tabItems" :key="item.key" class="tab-button" :class="{ active: tab === item.key }"
-          role="tab" :aria-selected="tab === item.key" :data-testid="item.testid" @click="selectTab(item.key)">{{ item.label }}</button>
+        <button v-for="item in tabItems" :key="item.key" class="tab-button" :class="{ active: tab === item.key || tab === 'reviews' && item.key === 'contribute' }"
+          role="tab" :aria-selected="tab === item.key || tab === 'reviews' && item.key === 'contribute'" :data-testid="item.testid" @click="selectTab(item.key)">{{ item.label }}</button>
       </nav>
 
       <section v-show="tab === 'home'" class="tab-panel" data-testid="community-panel-home">
@@ -251,7 +530,16 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
             <p><strong>完整度：</strong>★{{ detail.stars ?? '—' }}（{{ detail.reviewVerdict }}）</p>
             <p><strong>固定版本：</strong>{{ detail.versionId }} · 已脱敏来源 {{ detail.sources.length }} 条</p>
             <p v-if="detail.missing.length"><strong>材料缺口：</strong>{{ detail.missing.join('；') }}</p>
-            <p class="case-body" data-testid="community-case-text">{{ detail.text }}</p>
+            <p v-if="currentRevision && activeBranch?.status === 'ACTIVE'" class="status-hint" data-testid="community-published">
+              当前为社区版本 #{{ currentRevision.revisionId }}，来自评议 #{{ currentRevision.reviewId }}。
+              <span v-if="currentRevision.availableModes.length">含用于{{ currentRevision.availableModes.map(applicableModeText).join('、') }}的教学内容。</span>
+            </p>
+            <p v-else-if="detail.published && !activeBranch" class="status-hint" data-testid="community-published">当前发布内容来自评议 #{{ detail.published.reviewId }}，已通过新一轮集体投票。</p>
+            <p class="case-body" data-testid="community-case-text">{{ caseText }}</p>
+            <button class="text-button" @click="startEdit">发起修改（可先选中正文）</button>
+            <button v-for="review in branchReviews.filter(item => item.action === 'INITIAL')" :key="review.reviewId"
+              class="text-button" @click="openContributionReview(review.reviewId)">查看初始案例确认</button>
+            <details v-if="caseText !== detail.text"><summary>查看最初准入的脱敏稿</summary><p class="case-body">{{ detail.text }}</p></details>
           </div>
         </section>
 
@@ -329,6 +617,28 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
           <label class="field-label">建议内容</label>
           <textarea v-model="contributionText" rows="5" maxlength="16000" placeholder="说明补充或更正的事实、依据和适用范围"
             data-testid="community-contribution-input" />
+          <div v-if="activeBranch" class="proposal-fields">
+            <label>提议动作 <select v-model="proposalIntent">
+              <option value="AMEND">修改当前分支</option>
+              <option value="FORK" :disabled="!activeBranch.headRevisionId">另开方向</option>
+              <option value="QUESTION">提出疑问</option>
+            </select></label>
+            <label>标题 <input v-model.trim="proposalTitle" maxlength="120" placeholder="留空时取建议开头" /></label>
+            <label>内容类型 <select v-model="proposalCategory"><option value="">自动判断</option><option>事实纠错</option><option>来源补充</option><option>人物背景</option><option>情节与心理活动</option><option>文字优化</option><option>提出疑问</option></select></label>
+            <label>理由 <input v-model.trim="proposalReason" maxlength="2000" /></label>
+            <label>公开来源网址 <input v-model.trim="sourceUrl" type="url" /></label>
+            <p v-if="originalSelection">选段：{{ originalSelection }}</p>
+            <p v-if="revisionSource">参考历史版本 #{{ revisionSource }}</p>
+            <label><input v-model="editing" type="checkbox" @change="() => { if (editing && !editedText) editedText = caseText }" />直接编辑全文</label>
+            <label v-if="editing">修改后的全文 <textarea v-model="editedText" rows="8" maxlength="16000" /></label>
+            <details v-if="contributions.filter(item => item.status === 'SUCCEEDED' && item.branchId === activeBranch?.branchId).length >= 2">
+              <summary>联合整理已有提议</summary>
+              <label v-for="item in contributions.filter(item => item.status === 'SUCCEEDED' && item.branchId === activeBranch?.branchId)" :key="item.contributionId">
+                <span><input v-model="jointIds" type="checkbox" :value="item.contributionId" />{{ item.title ?? item.text.slice(0,40) }}</span>
+              </label>
+              <p class="field-help">选中至少两项。新提议会保留各自署名。</p>
+            </details>
+          </div>
           <fieldset v-if="detail.sources.length" class="refs-fieldset">
             <legend>引用本案例的脱敏来源（可选）</legend>
             <label v-for="source in detail.sources" :key="source.id" class="ref-option">
@@ -343,21 +653,100 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
           <p v-if="contributionError" class="inline-error" data-testid="community-contribution-error" role="alert">{{ contributionError }}</p>
           <p v-if="contributionStatus" class="status-hint" data-testid="community-contribution-status" role="status">
             建议 #{{ contributionId }} 已记录（{{ contributionStatus }}）：{{ contributionStatusText(contributionStatus) }}。
-            {{ contributionStatus === 'FAILED' ? 'AI 归并待处理，可稍后刷新或联系管理员重试。' : '归并成功后会以候选版本进入固定版本评议，不会直接修改原案例。' }}
+            具体进度和生成的评议见下方记录；AI 未生成具体候选时不会新增评议。
           </p>
         </section>
+      </section>
+
+      <section v-show="tab === 'contribute' || tab === 'reviews'" class="configuration-section tab-panel" data-testid="community-contributions">
+        <div class="section-heading">
+          <h2>补充与纠错记录</h2>
+          <button class="text-button" data-testid="community-tab-reviews" @click="selectTab('reviews')">查看待评议方案</button>
+          <button class="text-button" :disabled="progressBusy" data-testid="community-progress-refresh" @click="refreshProgress">
+            {{ progressBusy ? '正在刷新…' : '刷新处理进度与评议' }}
+          </button>
+        </div>
+        <p class="field-help">建议及处理进度在讨论中保留；生成候选后可查看固定版本评议并投票。</p>
+        <p v-if="progressError" class="inline-error" data-testid="community-progress-error" role="alert">{{ progressError }}</p>
+        <p v-if="proposalError" class="inline-error" role="alert">{{ proposalError }}</p>
+        <p v-if="!contributions.length && !progressError" class="field-help" data-testid="community-contributions-empty">还没有补充或纠错建议。</p>
+        <label>提议状态 <select v-model="proposalFilter"><option value="">全部</option><option value="DISCUSSING">讨论中</option><option value="OPEN">投票中</option><option value="ADOPTED">已采纳</option><option value="REJECTED">未采纳</option></select></label>
+        <label>作者编号 <input v-model="authorFilter" /></label>
+        <article v-for="item in visibleContributions" :key="item.contributionId" class="review-card" data-testid="community-contribution">
+          <button class="text-button" @click="openProposal(item)">{{ item.title ?? '查看提议详情' }}</button>
+          <p class="quiet-label">建议 #{{ item.contributionId }} · {{ item.authorId === myId ? '我' : `志愿者 ${item.authorId}` }} · {{ formatShanghai(item.createdAt) }} · 基础版本 {{ item.versionId }}</p>
+          <p class="case-body" data-testid="community-contribution-text">{{ item.text }}</p>
+          <p class="status-hint" data-testid="community-contribution-progress">{{ contributionProgressText(item) }}</p>
+          <button v-for="reviewId in item.reviewIds" :key="reviewId" class="text-button" data-testid="community-contribution-review" @click="openContributionReview(reviewId)">查看评议 #{{ reviewId }}</button>
+        </article>
+        <article v-if="selectedProposal" class="review-card">
+          <h3>{{ selectedProposal.title ?? '提议详情' }}</h3>
+          <p>{{ selectedProposal.text }}</p><p v-if="selectedProposal.reason">{{ selectedProposal.reason }}</p>
+          <p v-if="selectedProposal.processingNote" class="field-help">{{ selectedProposal.processingNote }}</p>
+          <details v-if="selectedProposal.editedText"><summary>提交的完整改稿</summary><p class="case-body">{{ selectedProposal.editedText }}</p></details>
+          <ul v-if="selectedProposal.sources?.length"><li v-for="source in selectedProposal.sources" :key="source.id">
+            <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.quote }}</a><span v-else>{{ source.quote }}</span>
+          </li></ul>
+          <button v-if="selectedProposal.authorId === myId" class="text-button" @click="reviseProposal(selectedProposal)">修订提议</button>
+          <button v-for="relatedId in selectedProposal.relatedIds" :key="relatedId" class="text-button" @click="openProposalById(relatedId)">查看关联提议 #{{ relatedId }}</button>
+          <div v-if="selectedProposal.status === 'SUCCEEDED'">
+            <h4>提议讨论</h4>
+            <p v-for="item in proposalComments" :key="item.commentId">志愿者 {{ item.authorId }} · {{ item.text }}</p>
+            <form @submit.prevent="sendProposalComment">
+              <label>评论或补充依据 <textarea v-model="proposalComment" rows="2" maxlength="16000" /></label>
+              <button class="button button-light" :disabled="commentBusy || !proposalComment.trim()">发表评论</button>
+            </form>
+          </div>
+        </article>
+        <button v-if="contributionCursor" class="button button-light" :disabled="progressBusy" data-testid="community-contributions-more" @click="loadMoreContributions">加载更早建议</button>
+      </section>
+
+      <section v-if="tab === 'branches'" class="configuration-section tab-panel">
+        <h2>案例分支</h2>
+        <ul class="branch-list">
+          <li v-for="{ branch, depth } in branchTree" :key="branch.branchId" :style="{ paddingInlineStart: `${Math.min(depth, 4) * 16}px` }">
+            <button class="text-button" @click="chooseBranch(branch); tab = 'home'">{{ branch.name }}</button>
+            <span> {{ branch.status === 'ACTIVE' ? '正式' : branch.status === 'SUSPENDED' ? '暂停' : '草稿' }}</span>
+            <p v-if="branch.parentRevisionId">从版本 #{{ branch.parentRevisionId }} 分出 · {{ branch.reason }}</p>
+            <p>当前 {{ branch.headRevisionId ? '#' + branch.headRevisionId : '待确认' }} ·
+              观看 {{ branch.watchRevisionId ? '#' + branch.watchRevisionId : '待适配' }} ·
+              反向 {{ branch.reverseRevisionId ? '#' + branch.reverseRevisionId : '待适配' }}</p>
+            <button v-if="branch.parentRevisionId && branch.headRevisionId" class="text-button"
+              @click="compareLeft = branch.parentRevisionId; compareRight = branch.headRevisionId; tab = 'versions'; compareRevisions()">对比分叉前后</button>
+          </li>
+        </ul>
+      </section>
+      <section v-if="tab === 'versions'" class="configuration-section tab-panel">
+        <h2>版本记录</h2>
+        <p v-if="!revisions.length">该分支还没有通过评议的版本。</p>
+        <ol class="branch-list"><li v-for="revision in revisions" :key="revision.revisionId">
+          <strong>版本 {{ revision.revisionNo }}（#{{ revision.revisionId }}）</strong> · {{ formatShanghai(revision.createdAt) }}
+          <p>{{ revision.summary }} <span v-if="revision.authors.length">· {{ revision.authors.join('、') }}</span></p>
+          <p>{{ revision.availableModes.map(applicableModeText).join('、') }} {{ revision.missing.join('、') }}</p>
+          <button class="text-button" @click="openContributionReview(revision.reviewId)">查看票决</button>
+          <button class="text-button" @click="revisionSource = revision.revisionId; editedText = revision.text; editing = true; tab = 'contribute'">以此版本发起修改</button>
+        </li></ol>
+        <button v-if="revisionCursor && activeBranch" class="text-button" @click="loadMoreRevisions">加载更早版本</button>
+        <form class="proposal-fields" @submit.prevent="compareRevisions">
+          <label>起始版本编号 <input v-model.trim="compareLeft" inputmode="numeric" /></label>
+          <label>比较版本编号 <input v-model.trim="compareRight" inputmode="numeric" /></label>
+          <button class="button button-light">比较两个版本</button>
+        </form>
+        <p v-if="compared.length" class="diff-line"><span v-for="(part, i) in compared" :key="i"
+          :class="{ 'diff-del': part.type === 'del', 'diff-ins': part.type === 'ins' }">{{ part.text }}</span></p>
       </section>
 
       <section v-show="tab === 'reviews'" class="tab-panel" data-testid="community-panel-reviews">
         <section class="configuration-section">
           <div class="section-heading"><h2>固定版本评议</h2><span class="quiet-label">事实与教学改编分别投票</span></div>
-          <p class="field-help">评议开放至少 24 小时，至少 3 位有效投票人、赞成率至少 80% 才通过。开放期内再点一次本人已选立场即可撤票；结束后不可撤票，也不改变既有通过门槛。</p>
+          <p class="field-help">评议至少开放 24 小时。每项单独计票，可在开放期内改票或撤票。</p>
           <p v-if="voteError" class="inline-error" data-testid="community-vote-error" role="alert">{{ voteError }}</p>
-          <p v-if="!reviews.length" class="field-help" data-testid="community-reviews-empty">当前没有开放的固定版本评议。提交补充建议并归并成功后会进入评议。</p>
-          <article v-for="review in reviews" :key="review.reviewId" class="review-card" data-testid="community-review">
+          <p v-if="!reviews.length" class="field-help" data-testid="community-reviews-empty">当前没有固定版本评议。建议的处理进度见上方记录，AI 生成具体候选后才会进入评议。</p>
+          <article v-for="review in branchReviews" :id="`community-review-${review.reviewId}`" :key="review.reviewId" class="review-card" data-testid="community-review">
             <header class="review-head">
               <div>
-                <span class="review-kind">{{ reviewKindText(review.kind) }}</span>
+                <span class="review-kind">{{ review.action === 'INITIAL' ? '初始案例确认' : review.action === 'FORK' ? '建立分支' : reviewKindText(review.kind) }}</span>
+                <span class="quiet-label">评议 #{{ review.reviewId }}</span>
                 <span class="review-status" :class="`status-${review.status.toLowerCase()}`">{{ reviewStatusText(review.status) }}</span>
                 <span class="quiet-label">{{ scopeText(review.scope) }}</span>
               </div>
@@ -369,6 +758,30 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
               <strong class="unsourced-badge">无来源</strong> 未核实事实，仅社区讨论
             </p>
             <p><strong>预期效果：</strong>{{ review.effect }}</p>
+            <p v-if="review.applicationStatus === 'REVIEW_REQUIRED'" class="status-hint">基础版本已变化，保留本次票决。请在最新版本重新提交并评议。</p>
+            <p v-if="review.status === 'OPEN' && review.forCount + review.againstCount < review.minVoters" class="field-help">
+              还差 {{ review.minVoters - review.forCount - review.againstCount }} 名投票人。
+            </p>
+            <p v-if="review.applicationStatus === 'APPLIED' || review.publicationStatus === 'PUBLISHED'" class="status-hint" data-testid="community-review-published">
+              {{ review.action === 'FORK' ? '分支已成立' : review.action === 'INITIAL' ? '初始案例已确认' : '修改已采纳' }}
+              <span v-if="review.resultRevisionId"> · 版本 #{{ review.resultRevisionId }}</span>
+            </p>
+            <p v-else-if="review.publicationStatus === 'BLOCKED' && !review.applicationStatus" class="inline-error">基础版本已变化，请重新提交评议。</p>
+            <section v-if="review.assessment" class="review-verification" data-testid="community-review-verification">
+              <h3>核验依据与争议</h3>
+              <p><strong>{{ verificationText(review.assessment.verification) }}</strong> · {{
+                review.assessment.searchStatus === 'FAILED' ? '联网检索失败' : review.assessment.searchStatus === 'NO_RESULTS' ? '未找到同案公开来源'
+                : review.assessment.webSearched ? '已执行联网检索' : '未执行联网检索' }}</p>
+              <p class="field-help">候选基础：{{ review.baseRevisionId ? `分支版本 #${review.baseRevisionId}` : review.assessment.baseReviewId
+                ? `已发布评议 #${review.assessment.baseReviewId}` : `最初准入版本 ${review.versionId}` }}。</p>
+              <p class="case-body">{{ review.assessment.summary }}</p>
+              <ul v-if="review.assessment.webSources.length"><li v-for="source in review.assessment.webSources" :key="source.id"><a :href="source.url!" target="_blank" rel="noopener noreferrer">{{ source.quote }}</a></li></ul>
+              <p v-if="review.assessment.disputes.length"><strong>待讨论的争议点：</strong></p>
+              <ul v-if="review.assessment.disputes.length"><li v-for="(dispute,index) in review.assessment.disputes" :key="index">{{ dispute }}</li></ul>
+              <p class="field-help">核验是辅助判断。请核对修改及依据后投票，新候选不继承旧版本的票。</p>
+            </section>
+            <p v-if="review.action === 'INITIAL'" class="case-body">{{ review.candidateText }}</p>
+            <details v-else-if="review.candidateText" data-testid="community-review-candidate"><summary>查看归并后的完整候选案例</summary><p class="case-body">{{ review.candidateText }}</p></details>
             <p class="field-help">
               开放于 {{ formatShanghai(review.openedAt) }} · 可结算于 {{ formatShanghai(review.eligibleAt) }} ·
               门槛：{{ review.minVoters }} 人 / {{ review.minPercent }}% · {{ review.forCount }} 赞成 · {{ review.againstCount }} 反对
@@ -381,6 +794,10 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
               <h3>变更对照</h3>
               <div v-for="(item, index) in review.diff" :key="`${review.reviewId}-${index}`" class="diff-item">
                 <p class="diff-field">{{ item.field }}</p>
+                <div class="review-comparison" data-testid="community-review-comparison">
+                  <section><h4>修改前</h4><p>{{ item.before || '（原文无此内容）' }}</p></section>
+                  <section><h4>候选修改后</h4><p>{{ item.after || '（删除此内容）' }}</p></section>
+                </div>
                 <p class="diff-line">
                   <template v-for="(segment, position) in (expandedDiffs[diffKey(review, index)] ? diffSegments(review, index).full : diffSegments(review, index).collapsed)" :key="position">
                     <del v-if="segment.type === 'del'" class="diff-del" data-testid="community-diff-del">{{ segment.text }}</del>
@@ -402,6 +819,7 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
               </span>
             </div>
           </article>
+          <button v-if="reviewCursor" class="button button-light" :disabled="reviewsLoading" data-testid="community-reviews-more" @click="loadMoreReviews">加载更早评议</button>
         </section>
       </section>
     </template>
@@ -409,6 +827,17 @@ onBeforeUnmount(() => window.removeEventListener('scroll', collapseOnScroll))
 </template>
 
 <style scoped>
+.proposal-fields { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin:12px 0; }
+.proposal-fields label { display:grid; gap:4px; }
+.proposal-fields label:has(textarea) { width:100%; }
+.branch-list li { border-bottom:1px solid var(--border); padding:8px 0; }
+.community-tabs { flex-wrap:wrap; }
+.review-verification { padding:14px; margin:14px 0; background:var(--ice); border:1px solid var(--border); }
+.review-comparison { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
+.review-comparison section { min-width:0; padding:12px; border:1px solid var(--border); }
+.review-comparison h4 { margin:0 0 8px; }
+.review-comparison p { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow-y:auto; line-height:1.7; margin:0; }
+@media(max-width:700px) { .review-comparison { grid-template-columns:1fr; } }
 .case-hero { border-top: 3px solid var(--navy); background: var(--ice); }
 .case-hero h1 { margin: 6px 0 10px; }
 .hero-stats { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 12px; }

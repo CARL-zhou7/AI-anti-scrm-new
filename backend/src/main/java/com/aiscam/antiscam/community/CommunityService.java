@@ -24,10 +24,15 @@ public class CommunityService {
     public record CommentInput(String text) {}
 
     public record ContributionInput(String baseVersionId, String text, List<String> sourceRefs,
-                                    String sourceCommentId, String requestKey) {}
+                                    String sourceCommentId, String requestKey, String branchId, String baseRevisionId,
+                                    String intent, String title, String category, String selection, String editedText,
+                                    String reason, String revisesId, String sourceRevisionId, List<String> jointIds,
+                                    List<ProposalSource> sources) {}
+    public record ProposalSource(String type, String quote, String url, String locator) {}
 
     private static final String MERGE_KIND = "COMMUNITY_MERGE";
     private static final String COMMENT_SCOPE = "COMMUNITY_COMMENTS|createdAtDesc,idDesc";
+    private static final String CONTRIBUTION_SCOPE = "COMMUNITY_CONTRIBUTIONS|createdAtDesc,idDesc";
     private static final String CASE_SCOPE = "COMMUNITY|admittedAtDesc,idDesc";
 
     private final SubmissionAccess access;
@@ -36,23 +41,32 @@ public class CommunityService {
     private final ObjectMapper mapper;
     private final SignedCursor cursors = new SignedCursor();
     private final CommunityConfig.ReviewClock clock;
+    private final CommunityWorkflowRepository workflow;
 
     public CommunityService(SubmissionAccess access, CommunityRepository community, ReviewRepository reviews,
-                            ObjectMapper mapper, CommunityConfig.ReviewClock clock) {
+                            ObjectMapper mapper, CommunityConfig.ReviewClock clock, CommunityWorkflowRepository workflow) {
         this.access = access;
         this.community = community;
         this.reviews = reviews;
         this.mapper = mapper;
         this.clock = clock;
+        this.workflow = workflow;
     }
 
     @Transactional(readOnly = true)
     public CommunityViews.CasePage list(Account account, String category, String cursor, int limit) {
-        access.account(account, false, true);
-        if (limit < 1 || limit > 100 || category != null && !validCategory(category)) {
+        return list(account, category, null, "ALL", cursor, limit);
+    }
+
+    @Transactional(readOnly = true)
+    public CommunityViews.CasePage list(Account account, String category, String search, String filter, String cursor, int limit) {
+        long viewer = access.account(account, false, true);
+        if (limit < 1 || limit > 100 || category != null && !validCategory(category)
+                || search != null && search.length()>120
+                || !Set.of("ALL","LATEST","NEEDS_WORK","TO_VOTE","PARTICIPATED").contains(filter)) {
             throw new ApiException(400, "INVALID_REQUEST", "请检查分类和分页参数");
         }
-        String scope = CASE_SCOPE + "|" + (category == null ? "" : category);
+        String scope = CASE_SCOPE + "|" + (category == null ? "" : category) + "|" + filter + "|" + search;
         Instant before = null;
         long beforeId = 0;
         if (cursor != null) {
@@ -61,7 +75,7 @@ public class CommunityService {
             before = Instant.ofEpochMilli(Long.parseLong(key[0]));
             beforeId = Long.parseLong(key[1]);
         }
-        var rows = community.feed(category, before, beforeId, limit + 1);
+        var rows = community.feed(category, search, filter, viewer, before, beforeId, limit + 1);
         String next = null;
         if (rows.size() > limit) {
             var last = rows.get(limit - 1);
@@ -72,20 +86,32 @@ public class CommunityService {
 
     @Transactional(readOnly = true)
     public CommunityViews.CaseDetailView detail(Account account, String id, String versionId) {
+        return detail(account, id, versionId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public CommunityViews.CaseDetailView detail(Account account, String id, String versionId, String branchId) {
         long userId = access.account(account, false, true);
         long topicId = parseId(id);
         var admitted = community.admittedByTopic(topicId).orElseThrow(ApiException::notFound);
         if (versionId != null && parseId(versionId) != admitted.sourceVersionId()) throw ApiException.notFound();
-        return detailView(admitted, userId);
+        var branch = branchId == null ? workflow.main(topicId) : workflow.branch(parseId(branchId));
+        if (branchId != null && (branch == null || !id.equals(branch.topicId()))) throw ApiException.notFound();
+        return detailView(admitted, userId, branch);
     }
 
     @Transactional(readOnly = true)
     public CommunityViews.CommentPage comments(Account account, String id, String cursor, int limit) {
+        return comments(account, id, cursor, limit, null);
+    }
+
+    @Transactional(readOnly = true)
+    public CommunityViews.CommentPage comments(Account account, String id, String cursor, int limit, Long proposal) {
         access.account(account, false, true);
         long topicId = parseId(id);
         requireAdmitted(topicId);
         if (limit < 1 || limit > 100) throw new ApiException(400, "INVALID_REQUEST", "分页大小必须在 1 到 100 之间");
-        String scope = COMMENT_SCOPE + "|" + topicId;
+        String scope = COMMENT_SCOPE + "|" + topicId + (proposal == null ? "" : "|" + proposal);
         Instant after = null;
         long afterId = 0;
         if (cursor != null && !cursor.isBlank()) {
@@ -94,7 +120,8 @@ public class CommunityService {
             after = Instant.ofEpochMilli(Long.parseLong(key[0]));
             afterId = Long.parseLong(key[1]);
         }
-        var rows = community.comments(topicId, after, afterId, limit + 1);
+        var rows = proposal == null ? community.comments(topicId, after, afterId, limit + 1)
+                : community.comments(topicId, after, afterId, limit + 1, proposal);
         String next = null;
         if (rows.size() > limit) {
             var last = rows.get(limit - 1);
@@ -118,6 +145,11 @@ public class CommunityService {
 
     @Transactional
     public CommunityViews.CommentView addComment(Account account, String id, JsonNode body) {
+        return addComment(account, id, body, null);
+    }
+
+    @Transactional
+    public CommunityViews.CommentView addComment(Account account, String id, JsonNode body, Long proposal) {
         long userId = access.account(account, true, true);
         long topicId = parseId(id);
         requireAdmitted(topicId);
@@ -128,13 +160,13 @@ public class CommunityService {
         if (!sanitized.safe()) {
             // Uncertain safety: keep the raw text out of storage, pages and the model boundary; the comment waits
             // for a safety review and only a placeholder is ever returned.
-            long commentId = community.insertComment(topicId, userId, "", "PENDING", now);
+            long commentId = community.insertComment(topicId, userId, "", "PENDING", now, proposal);
             community.insertAudit(userId, "USER", "COMMUNITY_COMMENT_PENDING", "community_comment:" + commentId,
                     "NONE", "PENDING", sanitized.reason(), requestId(commentId), now);
             return new CommunityViews.CommentView(Long.toString(commentId), Long.toString(userId),
                     CommunityRedactor.PENDING_DISPLAY, now);
         }
-        long commentId = community.insertComment(topicId, userId, sanitized.text(), "VISIBLE", now);
+        long commentId = community.insertComment(topicId, userId, sanitized.text(), "VISIBLE", now, proposal);
         community.insertAudit(userId, "USER", "COMMUNITY_COMMENT", "community_comment:" + commentId,
                 "NONE", "CREATED", "同案评论", requestId(commentId), now);
         return new CommunityViews.CommentView(Long.toString(commentId), Long.toString(userId), sanitized.text(), now);
@@ -153,10 +185,65 @@ public class CommunityService {
         return new CommunityViews.LikeView(active, community.likeCount(topicId));
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
+    public CommunityViews.ContributionPage contributions(Account account, String id, String cursor, int limit) {
+        long viewerId = access.account(account, false, true);
+        long topicId = parseId(id);
+        requireAdmitted(topicId);
+        if (limit < 1 || limit > 100) throw new ApiException(400, "INVALID_REQUEST", "分页大小必须在 1 到 100 之间");
+        String scope = CONTRIBUTION_SCOPE + "|" + topicId;
+        Instant before = null;
+        long beforeId = 0;
+        if (cursor != null && !cursor.isBlank()) {
+            String[] key = cursors.decode(scope, account.id(), cursor)
+                    .orElseThrow(ApiException::invalidCursor).split(":");
+            before = Instant.ofEpochMilli(Long.parseLong(key[0]));
+            beforeId = Long.parseLong(key[1]);
+        }
+        var rows = community.contributions(topicId, before, beforeId, limit + 1);
+        String next = null;
+        if (rows.size() > limit) {
+            var last = rows.get(limit - 1);
+            next = cursors.encode(scope, account.id(), last.createdAt().toEpochMilli() + ":" + last.id());
+        }
+        return new CommunityViews.ContributionPage(rows.stream().limit(limit)
+                .map(row -> contributionDetail(topicId, row, viewerId)).toList(), next);
+    }
+
+    @Transactional(readOnly = true)
+    public CommunityViews.ContributionDetailView contribution(Account account, String id) {
+        long viewer = access.account(account, false, true);
+        long contribution = parseId(id);
+        var row = community.contribution(contribution).orElseThrow(ApiException::notFound);
+        requireAdmitted(row.topicId());
+        if (row.authorId() != viewer && !"SUCCEEDED".equals(row.status())) throw ApiException.notFound();
+        return contributionDetail(row.topicId(), community.contributionDetails(contribution), viewer);
+    }
+
+    private CommunityViews.ContributionDetailView contributionDetail(long topic, CommunityRepository.ContributionHistoryRow row, long viewer) {
+        boolean visible = row.authorId() == viewer || "SUCCEEDED".equals(row.status());
+        var proposal = visible ? workflow.proposal(row.id()) : null;
+        var data = proposal == null ? null : proposal.data();
+        return new CommunityViews.ContributionDetailView(Long.toString(row.id()), Long.toString(row.authorId()),
+                Long.toString(row.versionId()), visible ? CommunityRedactor.display(row.body())
+                        : "该建议正在审核或等待复核，正文暂不对其他成员展示。", row.status(), row.jobStatus(),
+                visible ? row.errorCode() : null, proposal == null ? row.reviewIds() : workflow.reviewIds(row.id()),
+                row.createdAt(), visible ? community.processingNote(row.id()) : null, Long.toString(topic),
+                proposal == null ? null : Long.toString(proposal.branchId()),
+                proposal == null || proposal.baseRevisionId() == null ? null : proposal.baseRevisionId().toString(),
+                proposal == null || proposal.draftBranchId() == null ? null : proposal.draftBranchId().toString(),
+                data == null ? null : data.title(), data == null ? null : data.category(), data == null ? null : data.reason(),
+                data == null ? null : data.editedText(), data == null ? null : data.revisesId(),
+                data == null ? null : data.sourceRevisionId(), data == null ? null : data.jointIds(),
+                data == null ? null : data.sources(), data == null ? null : data.intent(),
+                proposal == null ? null : workflow.relatedIds(row.id()));
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public CommunityViews.ContributionView contribute(Account account, String id, JsonNode body) {
         long userId = access.account(account, true, true);
         long topicId = parseId(id);
+        community.lockTopic(topicId);
         var admitted = community.admittedByTopic(topicId).orElseThrow(ApiException::notFound);
         ContributionInput input = parse(body, ContributionInput.class);
         if (input == null) throw invalidBody();
@@ -201,10 +288,12 @@ public class CommunityService {
             long previous = parseContributionRef(receipt.get().resultRef());
             return contributionView(community.contribution(previous).orElseThrow(ApiException::notFound));
         }
-        if (sourceCommentId != null && community.contributionByComment(sourceCommentId).isPresent()) {
-            throw new ApiException(409, "IDEMPOTENCY_CONFLICT", "该评论已转交，同一评论不能重复提交补充");
+        if (sourceCommentId != null) {
+            var previous = community.contributionByComment(sourceCommentId);
+            if (previous.isPresent()) return contributionView(previous.get());
         }
         Instant now = clock.now();
+        var proposal = proposal(admitted, userId, input, sanitized);
         if (!sanitized.safe()) {
             // The supplement may be handed to an external model later, so unsafe input is never stored raw, never
             // sent to the model and never becomes material: it waits for an operator in a traceable pending state.
@@ -219,6 +308,9 @@ public class CommunityService {
         }
         long contributionId = community.insertContribution(topicId, admitted.sourceVersionId(), baseVersionId,
                 userId, sanitized.text(), refs, sourceCommentId, now);
+        if (proposal != null) {
+            workflow.saveProposal(contributionId, proposal.branchId(), proposal.baseRevisionId(), proposal.draftBranchId(), proposal.data());
+        }
         long jobId = community.insertJob(MERGE_KIND, "contribution:" + contributionId,
                 "contribution:" + contributionId, now);
         community.updateContribution(contributionId, "QUEUED", null, jobId, now);
@@ -226,6 +318,91 @@ public class CommunityService {
         community.insertAudit(userId, "USER", "COMMUNITY_CONTRIBUTION", "community_contribution:" + contributionId,
                 "NONE", "QUEUED", sourceCommentId == null ? "主动补充" : "转交本人同案评论", input.requestKey(), now);
         return new CommunityViews.ContributionView(Long.toString(contributionId), Long.toString(jobId), "QUEUED");
+    }
+
+    private CommunityWorkflowRepository.Proposal proposal(CommunityRepository.AdmittedCase admitted, long user,
+            ContributionInput input, CommunityRedactor.Sanitized body) {
+        String intent = input.intent() == null ? "AMEND" : input.intent();
+        if (!Set.of("AMEND", "FORK", "QUESTION").contains(intent)) throw invalidBody();
+        long topic = admitted.topicId();
+        var branch = input.branchId() == null ? workflow.main(topic) : workflow.branch(parseId(input.branchId()));
+        if (branch == null || !branch.topicId().equals(Long.toString(topic))) throw ApiException.notFound();
+        if ("AMEND".equals(intent) && branch.headRevisionId() == null && branch.parentRevisionId() == null
+                && admitted.authorId() == user && workflow.initialRejected(parseId(branch.branchId()))) {
+            intent = "INITIAL";
+        }
+        String base = input.baseRevisionId() == null ? branch.headRevisionId() : input.baseRevisionId();
+        if (input.baseRevisionId() != null && input.branchId() == null) throw invalidBody();
+        var revision = base == null ? null : workflow.revision(parseId(base));
+        if (base != null && (revision == null || !revision.branchId().equals(branch.branchId()))) throw ApiException.notFound();
+        if ("SUSPENDED".equals(branch.status()) || ("FORK".equals(intent) && revision == null)) {
+            throw new ApiException(409, "STATE_CONFLICT", "请从已确认的版本发起提议");
+        }
+        if ("AMEND".equals(intent) && input.branchId() != null && input.baseRevisionId() == null && revision != null) {
+            throw new ApiException(409, "VERSION_CONFLICT", "基础版本已变化，请刷新后重试");
+        }
+        if (!body.safe()) return null;
+        String targetText = revision == null ? admitted.text() : revision.text();
+        String selection = safeField(input.selection(), 16000);
+        if (selection != null && !targetText.contains(selection)) {
+            throw new ApiException(422, "VALIDATION_FAILED", "选段不在基础版本中");
+        }
+        if (input.sourceRevisionId() != null) {
+            var source = workflow.revision(parseId(input.sourceRevisionId()));
+            if (source == null || !source.topicId().equals(branch.topicId())) throw ApiException.notFound();
+        }
+        Long draft = null;
+        if (input.revisesId() != null) {
+            long old = parseId(input.revisesId());
+            community.contribution(old).filter(c -> c.topicId() == topic && c.authorId() == user)
+                    .orElseThrow(ApiException::notFound);
+            var prior = workflow.proposal(old);
+            if ("FORK".equals(intent)) {
+                if (prior == null || prior.draftBranchId() == null
+                        || !java.util.Objects.equals(prior.baseRevisionId(), parseId(base))
+                        || prior.branchId() != parseId(branch.branchId())
+                        || !"DRAFT".equals(workflow.branch(prior.draftBranchId()).status())) {
+                    throw new ApiException(409, "STATE_CONFLICT", "该分支草稿已经变化，请刷新后重试");
+                }
+                draft = prior.draftBranchId();
+            }
+        }
+        List<String> joint = input.jointIds() == null ? List.of() : input.jointIds();
+        if (joint.size() > 20 || joint.size() == 1 || new HashSet<>(joint).size() != joint.size()) throw invalidBody();
+        for (String id : joint) {
+            community.contribution(parseId(id)).filter(c -> c.topicId() == topic && "SUCCEEDED".equals(c.status()))
+                    .orElseThrow(ApiException::notFound);
+        }
+        List<CommunityViews.Source> sources = new ArrayList<>();
+        if (input.sources() != null) {
+            if (input.sources().size() > 10) throw invalidBody();
+            for (ProposalSource source : input.sources()) {
+                if (source == null || !Set.of("LINK", "DOCUMENT", "TESTIMONY", "TEACHING").contains(source.type())) {
+                    throw invalidBody();
+                }
+                String quote = safeField(source.quote(), 2000);
+                String locator = source.url() == null ? source.locator() : source.url();
+                String url = "LINK".equals(source.type()) ? CommunityRedactor.publicUrl(locator) : null;
+                if ("LINK".equals(source.type()) && url == null || quote == null) throw invalidBody();
+                sources.add(new CommunityViews.Source("volunteer-" + (sources.size() + 1), source.type(), quote, url));
+            }
+        }
+        String title = safeField(input.title(), 120);
+        if (title == null) title = body.text().lines().findFirst().orElse("共创提议").codePoints().limit(48)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
+        var data = new CommunityWorkflowRepository.ProposalData(intent, title, safeField(input.category(), 32),
+                selection, safeField(input.editedText(), 16000), safeField(input.reason(), 2000),
+                input.revisesId(), input.sourceRevisionId(), joint, List.copyOf(sources), null);
+        return new CommunityWorkflowRepository.Proposal(parseId(branch.branchId()), base == null ? null : parseId(base), draft, data);
+    }
+
+    private static String safeField(String value, int limit) {
+        if (value == null || value.isBlank()) return null;
+        var safe = CommunityRedactor.sanitize(value);
+        if (!safe.safe() || safe.text().codePointCount(0, safe.text().length()) > limit) {
+            throw new ApiException(422, "VALIDATION_FAILED", "请检查内容长度并移除个人隐私信息");
+        }
+        return safe.text();
     }
 
     private CommunityViews.ContributionView contributionView(CommunityRepository.ContributionRow row) {
@@ -241,7 +418,8 @@ public class CommunityService {
         return new CommunityViews.CaseView(Long.toString(admitted.topicId()),
                 Long.toString(admitted.sourceVersionId()), admitted.category(), admitted.text(), "PASS",
                 admitted.stars(), List.of(), List.of(), "COMMUNITY", safeSources(admitted.sources()),
-                admitted.unsourced());
+                admitted.unsourced(), community.publicationView(admitted.sourceVersionId()),
+                community.cardStats(admitted.topicId(), admitted.sourceVersionId()));
     }
 
     /**
@@ -259,13 +437,16 @@ public class CommunityService {
         return safe;
     }
 
-    private CommunityViews.CaseDetailView detailView(CommunityRepository.AdmittedCase admitted, long userId) {
+    private CommunityViews.CaseDetailView detailView(CommunityRepository.AdmittedCase admitted, long userId,
+            CommunityWorkflowRepository.Branch branch) {
+        var revision = branch == null || branch.headRevisionId() == null ? null : workflow.revision(parseId(branch.headRevisionId()));
         return new CommunityViews.CaseDetailView(Long.toString(admitted.topicId()),
                 Long.toString(admitted.sourceVersionId()), admitted.category(), admitted.text(), "PASS",
                 admitted.stars(), List.of(), List.of(), "COMMUNITY", safeSources(admitted.sources()),
                 admitted.unsourced(),
                 community.likeCount(admitted.topicId()), community.commentCount(admitted.topicId()),
-                community.liked(admitted.topicId(), userId));
+                community.liked(admitted.topicId(), userId), community.publicationView(admitted.sourceVersionId()),
+                community.cardStats(admitted.topicId(), admitted.sourceVersionId()), branch, revision);
     }
 
     private <T> T parse(JsonNode body, Class<T> type) {

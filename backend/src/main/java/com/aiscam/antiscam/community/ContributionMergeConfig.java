@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Configuration;
 public class ContributionMergeConfig {
     @Bean
     @ConditionalOnMissingBean(ContributionMergeModel.class)
-    ContributionMergeModel contributionMergeModel(LlmClient llm, ObjectMapper mapper) {
-        return new LlmContributionMergeModel(llm, mapper);
+    ContributionMergeModel contributionMergeModel(LlmClient llm, ObjectMapper mapper, CommunityWebSearch search) {
+        return new LlmContributionMergeModel(llm, mapper, search);
     }
 }

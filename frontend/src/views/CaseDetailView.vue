@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError } from '../api/http'
+import { communityApi } from '../api/community'
 import {
   casesApi, categoryText, newRequestKey, sourceTypeLabel, verdictLabel, visibilityLabel,
 } from '../api/cases'
@@ -9,6 +10,7 @@ import type { Appeal, CaseDetail } from '../api/cases'
 
 const route = useRoute()
 const detail = ref<CaseDetail | null>(null), busy = ref(true), error = ref('')
+const admittedTopic = ref('')
 const appealOpen = ref(false), appealReason = ref(''), appealBusy = ref(false), appealError = ref('')
 const appeal = ref<Appeal | null>(null), appealKey = ref(newRequestKey())
 
@@ -90,10 +92,17 @@ function considerSubmittedResult() {
 }
 
 async function load() {
+  const requestedTopic = topicId.value
   busy.value = true; error.value = ''
+  admittedTopic.value = ''
   clearPoll()
   try {
     detail.value = await casesApi.get(topicId.value, versionId.value)
+    if (isCurrent.value && passedThreshold.value) {
+      void communityApi.get(requestedTopic).then(shared => {
+        if (topicId.value === requestedTopic && isCurrent.value && shared.topicId === requestedTopic) admittedTopic.value = requestedTopic
+      }).catch(() => { /* A private submission remains visible even if its community view is unavailable. */ })
+    }
     if (!isCurrent.value) return
     considerSubmittedResult()
   } catch (cause) {
@@ -157,7 +166,10 @@ async function submitAppeal() {
         <p v-if="submittedVersion && superseded" class="threshold-note" data-testid="case-submitted-superseded">该次提交之后已经有新的修订，旧版本的迟到结果不会显示为新结果。</p>
         <p v-else-if="submittedVersion && checkRunning" class="threshold-note" data-testid="case-check-waiting" role="status">本条提交正在审核：内容检查 {{ checkStatusText(detail.contentCheckStatus) }}、完整度检查 {{ checkStatusText(detail.completenessCheckStatus) }}。完成后会自动弹窗展示本次结果。</p>
         <p v-else-if="submittedVersion && pollExhausted && !modalOpen" class="threshold-note" data-testid="case-check-slow">审核仍在进行中，可稍后刷新本页查看结果；案例在审核完成前不会公开。</p>
-        <p v-if="passedThreshold" class="threshold-note" data-testid="case-threshold">已达到社区准入的完整度门槛，但不会自动发布；当前仍为私密，是否进入社区由后续独立流程决定。</p>
+        <p v-if="admittedTopic" class="threshold-note">脱敏案例已进入志愿者社区。
+          <RouterLink :to="`/community/cases/${admittedTopic}`">进入案例话题</RouterLink>
+        </p>
+        <p v-else-if="passedThreshold" class="threshold-note" data-testid="case-threshold">已达到社区准入的完整度门槛，但不会自动发布；当前仍为私密，是否进入社区由后续独立流程决定。</p>
         <p v-else-if="detail.visibility === 'RETURNED'" class="threshold-note">案例已退回，原稿保留。你可以根据缺失项和补充问题修订后再次提交。</p>
       </header>
 

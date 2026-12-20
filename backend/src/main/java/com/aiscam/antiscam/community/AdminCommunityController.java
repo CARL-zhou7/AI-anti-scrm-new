@@ -21,10 +21,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminCommunityController {
     private final RankingService ranking;
     private final AdminCommunityService adminCommunity;
+    private final ReviewService reviews;
 
-    public AdminCommunityController(RankingService ranking, AdminCommunityService adminCommunity) {
+    public AdminCommunityController(RankingService ranking, AdminCommunityService adminCommunity, ReviewService reviews) {
         this.ranking = ranking;
         this.adminCommunity = adminCommunity;
+        this.reviews = reviews;
     }
 
     @GetMapping("/ranking")
@@ -42,16 +44,39 @@ public class AdminCommunityController {
             throw new com.aiscam.antiscam.common.error.ApiException(400, "INVALID_REQUEST",
                     "分页大小必须在 1 到 100 之间");
         }
-        return ApiResponse.ok(adminCommunity.pendingContributions(limit).stream()
-                .map(row -> new CommunityViews.PendingContributionView(Long.toString(row.id()),
-                        Long.toString(row.topicId()), Long.toString(row.caseVersionId()),
-                        Long.toString(row.authorId()), row.status(), row.errorCode(), row.updatedAt()))
-                .toList());
+        return ApiResponse.ok(adminCommunity.pendingContributions(limit));
+    }
+
+    @GetMapping("/records")
+    public ApiResponse<List<CommunityViews.AdminEntry>> records(@RequestParam String section,
+            @RequestParam(defaultValue = "50") int limit) {
+        return ApiResponse.ok(adminCommunity.records(section, limit));
     }
 
     @PostMapping("/contributions/{id}/retry")
     public ApiResponse<AdminCommunityService.ContributionRetry> retry(@PathVariable String id) {
         long contributionId = CommunityService.parseId(id);
         return ApiResponse.ok(adminCommunity.retry(contributionId));
+    }
+
+    public record ModerationDecision(String decision, String reason) {}
+    public record VoteInvalidation(String reason) {}
+
+    @PostMapping("/reviews/{id}/votes/{voterId}/invalidate")
+    public ApiResponse<Void> invalidate(@AuthenticationPrincipal Account account, @PathVariable String id,
+            @PathVariable String voterId, @org.springframework.web.bind.annotation.RequestBody VoteInvalidation body) {
+        if (account == null || body == null) throw CommunityService.invalidBody();
+        if (!reviews.invalidateVote(account, CommunityService.parseId(id), CommunityService.parseId(voterId), body.reason())) {
+            throw com.aiscam.antiscam.common.error.ApiException.notFound();
+        }
+        return ApiResponse.ok(null);
+    }
+
+    @PostMapping("/contributions/{id}/moderation")
+    public ApiResponse<Void> moderation(@AuthenticationPrincipal Account account, @PathVariable String id,
+            @org.springframework.web.bind.annotation.RequestBody ModerationDecision body) {
+        if (body == null) throw CommunityService.invalidBody();
+        adminCommunity.reviewModeration(account, CommunityService.parseId(id), body.decision(), body.reason());
+        return ApiResponse.ok(null);
     }
 }

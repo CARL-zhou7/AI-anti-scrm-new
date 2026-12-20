@@ -21,7 +21,7 @@ final class ContributionMergeValidator {
     static final Set<String> SCOPES = Set.of("CASE");
     static final Set<String> DIFF_FIELDS = Set.of("案例正文", "来源证据", "教学环节");
     static final Set<String> FACT_DIRECTIONS = Set.of("amount", "contact", "identity", "account", "timeline",
-            "evidence");
+            "evidence", "wording");
     static final Set<String> ADAPTATION_DIRECTIONS = Set.of("identity-check", "amount-check", "contact-check",
             "evidence-check", "teaching");
     private static final Set<String> EVIDENCE_TYPES = Set.of("DOCUMENT", "LINK", "TESTIMONY", "TEACHING");
@@ -92,6 +92,7 @@ final class ContributionMergeValidator {
         Set<String> texts = new HashSet<>();
         List<ContributionMergeModel.Draft> safeDrafts = new ArrayList<>();
         for (var draft : drafts) {
+            if (draft != null) draft = normalize(draft);
             if (draft == null || !KINDS.contains(draft.kind()) || !SCOPES.contains(draft.scope())
                     || !allowsDirection(draft.kind(), draft.directionKey())
                     || draft.directionKey().length() > 64
@@ -110,9 +111,6 @@ final class ContributionMergeValidator {
             var effect = CommunityRedactor.sanitize(draft.effect());
             if (!mergedText.safe() || !effect.safe()) {
                 throw new ContributionMergeExecutor.MergeFailure("MODEL_OUTPUT_UNSAFE", "模型输出包含无法安全展示的内容");
-            }
-            if (!allowedSources.isEmpty() && draft.evidence().isEmpty()) {
-                throw new ContributionMergeExecutor.MergeFailure("INVALID_MODEL_OUTPUT", "来源案例的候选必须引用授权证据");
             }
             if (!texts.add(mergedText.text())) {
                 throw new ContributionMergeExecutor.MergeFailure("INVALID_MODEL_OUTPUT", "不同候选不能复制同一段原文");
@@ -134,13 +132,13 @@ final class ContributionMergeValidator {
             List<CommunityViews.DiffView> diff = new ArrayList<>();
             for (var entry : draft.diff()) {
                 if (entry == null || entry.field() == null || !DIFF_FIELDS.contains(entry.field())
-                        || entry.after() == null || entry.after().isBlank()
-                        || entry.after().codePointCount(0, entry.after().length()) > 4000
-                        || entry.before() != null && entry.before().codePointCount(0, entry.before().length()) > 4000) {
+                        || entry.after() == null
+                        || entry.after().codePointCount(0, entry.after().length()) > 16000
+                        || entry.before() != null && entry.before().codePointCount(0, entry.before().length()) > 16000) {
                     throw new ContributionMergeExecutor.MergeFailure("INVALID_MODEL_OUTPUT", "模型差异结构不合法");
                 }
                 String before = null;
-                if (entry.before() != null) {
+                if (entry.before() != null && !entry.before().isBlank()) {
                     var sanitizedBefore = CommunityRedactor.sanitize(entry.before());
                     if (!sanitizedBefore.safe()) {
                         throw new ContributionMergeExecutor.MergeFailure("MODEL_OUTPUT_UNSAFE",
@@ -148,15 +146,15 @@ final class ContributionMergeValidator {
                     }
                     before = sanitizedBefore.text();
                 }
-                var sanitizedAfter = CommunityRedactor.sanitize(entry.after());
-                if (!sanitizedAfter.safe()) {
+                var sanitizedAfter = entry.after().isBlank() ? null : CommunityRedactor.sanitize(entry.after());
+                if (sanitizedAfter != null && !sanitizedAfter.safe()) {
                     throw new ContributionMergeExecutor.MergeFailure("MODEL_OUTPUT_UNSAFE",
                             "模型差异包含无法安全展示的内容");
                 }
-                diff.add(new CommunityViews.DiffView(entry.field(), before, sanitizedAfter.text()));
+                diff.add(new CommunityViews.DiffView(entry.field(), before, sanitizedAfter == null ? "" : sanitizedAfter.text()));
             }
             boolean concrete = diff.stream().anyMatch(entry -> entry.after() != null
-                    && (entry.before() == null ? entry.after() : entry.before()).strip()
+                    && (entry.before() == null ? "" : entry.before()).strip()
                             .compareTo(entry.after().strip()) != 0);
             if (!concrete || mergedText.text().strip().equals(
                     CommunityRedactor.sanitize(admitted.text()).text().strip())) {
@@ -172,10 +170,36 @@ final class ContributionMergeValidator {
             if (!directions.add(draft.kind() + "|" + draft.directionKey())) {
                 throw new ContributionMergeExecutor.MergeFailure("INVALID_MODEL_OUTPUT", "模型返回了重复方向");
             }
+            var report = draft.assessment() == null ? ContributionMergeModel.Assessment.unverified() : draft.assessment();
+            if (!Set.of("SUPPORTED", "CONFLICT", "UNVERIFIED", "NON_FACTUAL").contains(report.verification())
+                    || !CommunityRedactor.sanitize(report.summary()).safe()
+                    || report.disputes() == null || report.disputes().stream().anyMatch(value -> !CommunityRedactor.sanitize(value).safe())
+                    || report.webSources() == null || report.webSources().stream().anyMatch(source ->
+                        source.url() == null || CommunityRedactor.publicUrl(source.url()) == null
+                        || !CommunityRedactor.sanitize(source.quote()).safe())) {
+                throw new ContributionMergeExecutor.MergeFailure("MODEL_OUTPUT_UNSAFE", "核验说明无法安全展示");
+            }
+            // Generate the displayed comparison from the actual frozen base and the complete candidate.
+            diff = List.of(new CommunityViews.DiffView("FACT".equals(draft.kind()) ? "案例正文" : "教学环节",
+                    CommunityRedactor.display(admitted.text()), mergedText.text()));
             safeDrafts.add(new ContributionMergeModel.Draft(draft.kind(), draft.scope(), draft.directionKey(),
-                    mergedText.text(), evidence, diff, effect.text(), draft.applicableModes()));
+                    mergedText.text(), evidence, diff, effect.text(), draft.applicableModes(), report));
         }
         return safeDrafts;
+    }
+
+    private static ContributionMergeModel.Draft normalize(ContributionMergeModel.Draft draft) {
+        String direction = draft.directionKey();
+        if (Set.of("time", "date", "时间", "日期").contains(direction == null ? "" : direction)) direction = "timeline";
+        if (Set.of("text", "措辞").contains(direction == null ? "" : direction)) direction = "wording";
+        List<CommunityViews.DiffView> diff = draft.diff() == null ? null : draft.diff().stream().map(entry -> {
+            if (entry == null) return null;
+            String field = entry.field();
+            if (Set.of("时间", "日期", "案发时间", "金额", "事实", "事实表述", "表述", "措辞").contains(field == null ? "" : field)) field = "案例正文";
+            return new CommunityViews.DiffView(field, entry.before(), entry.after());
+        }).toList();
+        return new ContributionMergeModel.Draft(draft.kind(), draft.scope(), direction, draft.mergedText(), draft.evidence(),
+                diff, draft.effect(), draft.applicableModes(), draft.assessment());
     }
 
     static boolean allowsDirection(String kind, String directionKey) {

@@ -5,7 +5,8 @@ import { defineComponent } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import {
   adminCommunityApi, communityApi,
-  type CommunityCase, type CommunityDetail, type PendingContributionView, type RankView, type ReviewView,
+  contributionProgressText,
+  type CommunityCase, type CommunityDetail, type ContributionDetailView, type PendingContributionView, type RankView, type ReviewView,
 } from '../api/community'
 import { useAuthStore } from '../stores/auth'
 import { membershipApi } from '../api/membership'
@@ -63,7 +64,19 @@ function rankRow(overrides: Partial<RankView> = {}): RankView {
 function pendingRow(overrides: Partial<PendingContributionView> = {}): PendingContributionView {
   return {
     contributionId: '77', topicId: '42', versionId: '23', authorId: '7', status: 'QUEUED',
-    errorCode: 'AI_MERGE_FAILED', updatedAt: '2026-01-01T00:00:00Z', ...overrides,
+    authorName: '合成志愿者甲', category: 'TASK_REBATE', caseText: '原案例：对方先承诺小额返利。',
+    text: '补充事实：第三次任务开始要求垫付保证金。\n请核对付款顺序。',
+    sources: [{ id: '1', type: 'TESTIMONY', quote: '合成依据：第三次付款记录。' }], sourceCommentId: null,
+    errorCode: 'INVALID_MODEL_OUTPUT', retryable: true, createdAt: '2025-12-31T08:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z', ...overrides,
+  }
+}
+
+function contributionRow(overrides: Partial<ContributionDetailView> = {}): ContributionDetailView {
+  return {
+    contributionId: '11', authorId: '7', versionId: '23', text: '补充事实：对方改用聊天软件联系。',
+    status: 'QUEUED', jobStatus: 'QUEUED', errorCode: null, reviewIds: [],
+    createdAt: '2026-01-01T00:00:00Z', ...overrides,
   }
 }
 
@@ -77,7 +90,8 @@ function signedIn(userId = '7') {
 async function at(path: string) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/community', component: Blank }, { path: '/community/cases/:id', component: Blank }],
+    routes: [{ path: '/community', component: Blank }, { path: '/community/cases/:id', component: Blank },
+      ...['/cases', '/cases/new', '/me'].map(path => ({ path, component: Blank }))],
   })
   await router.push(path); await router.isReady()
   return router
@@ -97,8 +111,156 @@ async function mountDetail() {
 beforeEach(() => {
   localStorage.clear()
   vi.spyOn(communityApi, 'outcomeGroups').mockResolvedValue([])
+  vi.spyOn(communityApi, 'contributions').mockResolvedValue({ items: [] })
+  vi.spyOn(communityApi, 'notices').mockResolvedValue({ items: [] })
+  vi.spyOn(communityApi, 'branches').mockResolvedValue({ items: [] })
 })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('keeps submitted suggestions visible after reload and refreshes pending merges into linked reviews', async () => {
+  const view = await mountDetail()
+  const history = vi.mocked(communityApi.contributions).mockResolvedValue({ items: [contributionRow()] })
+  await view.get('[data-testid="community-tab-contribute"]').trigger('click')
+  await flushPromises()
+  expect(view.get('[data-testid="community-contributions"]').isVisible()).toBe(true)
+  expect(view.get('[data-testid="community-contribution-text"]').text()).toContain('改用聊天软件')
+  expect(view.get('[data-testid="community-contribution-progress"]').text()).toContain('等待 AI')
+
+  vi.useFakeTimers()
+  await view.get('[data-testid="community-progress-refresh"]').trigger('click')
+  await flushPromises()
+  history.mockResolvedValue({ items: [contributionRow({ status: 'SUCCEEDED', jobStatus: 'SUCCEEDED', reviewIds: ['9'] })] })
+  vi.mocked(communityApi.reviews).mockResolvedValue({ items: [factReview()] })
+  await vi.advanceTimersByTimeAsync(3000)
+  await flushPromises()
+  expect(view.get('[data-testid="community-contribution-progress"]').text()).toContain('已生成 1 项')
+  await view.get('[data-testid="community-contribution-review"]').trigger('click')
+  await flushPromises()
+  expect(view.get('[data-testid="community-panel-reviews"]').isVisible()).toBe(true)
+  expect(view.get('[data-testid="community-review"]').text()).toContain('用于案例事实归纳')
+  const calls = history.mock.calls.length
+  view.unmount()
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(history).toHaveBeenCalledTimes(calls)
+})
+
+it('shows verification, disputes, before/after text and a frozen complete candidate', async () => {
+  vi.spyOn(communityApi, 'get').mockResolvedValue(sampleDetail)
+  vi.spyOn(communityApi, 'comments').mockResolvedValue({ items: [] })
+  vi.spyOn(communityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  vi.spyOn(communityApi, 'reviews').mockResolvedValue({ items: [factReview({
+    candidateText: '合成案例的案发日期改为12月2日。', publicationStatus: 'WAITING',
+    diff: [{ field: '案例正文', before: '案发日期12月1日。', after: '案发日期12月2日。' }],
+    assessment: { verification: 'CONFLICT', summary: '两个日期存在冲突，请区分案发和报道时间。',
+      disputes: ['需要核对案发时间。'], webSearched: true, baseReviewId: null,
+      webSources: [{ id: 'WEB1', type: 'LINK', quote: '合成公开通报', url: 'https://police.example.com/report' }] },
+  })] })
+  const router = await at('/community/cases/42?review=9')
+  const view = mount(CommunityDetailView, { global: { plugins: [signedIn(), router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="community-panel-reviews"]').isVisible()).toBe(true)
+  const report = view.get('[data-testid="community-review-verification"]')
+  expect(report.text()).toContain('存在材料冲突')
+  expect(report.text()).toContain('已执行联网检索')
+  expect(report.text()).toContain('需要核对案发时间')
+  expect(report.get('a').attributes('href')).toBe('https://police.example.com/report')
+  expect(view.get('[data-testid="community-review-comparison"]').text()).toContain('案发日期12月1日')
+  expect(view.get('[data-testid="community-review-comparison"]').text()).toContain('案发日期12月2日')
+  expect(view.get('[data-testid="community-review-candidate"]').text()).toContain('合成案例的案发日期改为12月2日')
+  expect(view.find('[data-testid="community-review-published"]').exists()).toBe(false)
+  view.unmount()
+})
+
+it('notifies members about a candidate and marks only the opened notice as read', async () => {
+  vi.mocked(communityApi.notices).mockResolvedValue({ items: [
+    { noticeId: '11', topicId: '42', reviewId: '9', kind: 'CANDIDATE', read: false,
+      caseTitle: '虚假返利任务要求垫付', createdAt: '2026-01-01T00:00:00Z' },
+    { noticeId: '10', topicId: '43', reviewId: '8', kind: 'CANDIDATE', read: false,
+      caseCategory: 'TASK_REBATE', createdAt: '2026-01-01T00:00:00Z' },
+  ] })
+  const read = vi.spyOn(communityApi, 'readNotice').mockResolvedValue(undefined)
+  vi.spyOn(communityApi, 'review').mockResolvedValue(factReview())
+  const view = await mountDetail()
+  const [notice, unnamed] = view.findAll('[data-testid="community-notice"]')
+  expect(notice.text()).toContain('虚假返利任务要求垫付 · 案例 #42 · 有新的评议')
+  expect(unnamed.text()).toContain('刷单返利诈骗 · 案例 #43 · 有新的评议')
+  expect(notice.get('a').attributes('href')).toBe('/community/cases/42?review=9')
+  await notice.get('a').trigger('click')
+  await flushPromises()
+  expect(read).toHaveBeenCalledExactlyOnceWith('11')
+  view.unmount()
+})
+
+it('refreshes an already-open review when its publication notice points to the same route', async () => {
+  vi.spyOn(communityApi,'get').mockResolvedValue(sampleDetail)
+  vi.spyOn(communityApi,'comments').mockResolvedValue({ items:[] })
+  vi.spyOn(communityApi,'ranking').mockResolvedValue({ items:[],asOf:'2026-01-01T00:00:00Z' })
+  vi.spyOn(communityApi,'reviews').mockResolvedValue({ items:[factReview()] })
+  vi.mocked(communityApi.notices).mockResolvedValue({ items:[{ noticeId:'12',topicId:'42',reviewId:'9',kind:'PUBLISHED',read:false,createdAt:'2026-01-02T00:00:00Z' }] })
+  vi.spyOn(communityApi,'readNotice').mockResolvedValue(undefined)
+  const review = vi.spyOn(communityApi,'review').mockResolvedValue(factReview({ status:'PASSED',publicationStatus:'PUBLISHED',forCount:3 }))
+  const router = await at('/community/cases/42?review=9')
+  const view = mount(CommunityDetailView,{global:{plugins:[signedIn(),router]}})
+  await flushPromises()
+  expect(view.find('[data-testid="community-review-published"]').exists()).toBe(false)
+  await view.get('[data-testid="community-notice"] a').trigger('click')
+  await flushPromises()
+  expect(review).toHaveBeenCalledWith('9')
+  expect(view.findAll('[data-testid="community-review"]')).toHaveLength(1)
+  expect(view.get('[data-testid="community-review-published"]').text()).toContain('修改已采纳')
+  view.unmount()
+})
+
+it('shows the voted publication in community summaries while retaining the original case snapshot', async () => {
+  vi.spyOn(communityApi,'list').mockResolvedValue({ items: [{ ...sampleCase, published: {
+    reviewId: '19',text: '已通过集体投票的日期更正：12月2日。',publishedAt: '2026-01-02T00:00:00Z',
+  } }] })
+  vi.spyOn(communityApi,'ranking').mockResolvedValue({ items: [],asOf: '2026-01-02T00:00:00Z' })
+  const router = await at('/community')
+  const view = mount(CommunityView,{ global:{ plugins:[signedIn(),router] } })
+  await flushPromises()
+  const card = view.get('[data-testid="community-item"]')
+  expect(card.text()).toContain('评议 #19 通过的版本')
+  expect(card.text()).toContain('12月2日')
+  expect(card.text()).not.toContain(sampleCase.text)
+  view.unmount()
+})
+
+it('shows a saved suggestion with no candidate or a failed merge instead of promising a new review', async () => {
+  const view = await mountDetail()
+  vi.mocked(communityApi.contributions).mockResolvedValue({ items: [
+    contributionRow({ status: 'SUCCEEDED', jobStatus: 'SUCCEEDED' }),
+    contributionRow({ contributionId: '12', jobStatus: 'FAILED', errorCode: 'MODEL_OUTPUT_INVALID' }),
+    contributionRow({ contributionId: '13', jobStatus: null, errorCode: 'INPUT_UNSAFE_PENDING' }),
+  ] })
+  await view.get('[data-testid="community-tab-reviews"]').trigger('click')
+  await flushPromises()
+  const progress = view.findAll('[data-testid="community-contribution-progress"]').map(row => row.text())
+  expect(progress[0]).toContain('未发现可单独评议的具体改动')
+  expect(progress[1]).toContain('需管理员重试')
+  expect(progress[2]).toContain('待安全复核')
+  expect(view.get('[data-testid="community-reviews-empty"]').text()).toContain('AI 生成具体候选后')
+  expect(contributionProgressText(contributionRow({ errorCode: 'MERGE_FAILED' }))).toContain('自动重试')
+  view.unmount()
+})
+
+it('loads older suggestions and opens their exact review even beyond the first review page', async () => {
+  const view = await mountDetail()
+  vi.mocked(communityApi.contributions)
+    .mockResolvedValueOnce({ items: [contributionRow()], nextCursor: 'older-suggestions' })
+    .mockResolvedValueOnce({ items: [contributionRow({ contributionId: '10', status: 'SUCCEEDED', jobStatus: 'SUCCEEDED', reviewIds: ['19'] })] })
+  await view.get('[data-testid="community-tab-reviews"]').trigger('click')
+  await flushPromises()
+  await view.get('[data-testid="community-contributions-more"]').trigger('click')
+  await flushPromises()
+  expect(communityApi.contributions).toHaveBeenLastCalledWith('42', 'older-suggestions')
+  const review = vi.spyOn(communityApi, 'review').mockResolvedValue(factReview({ reviewId: '19' }))
+  await view.get('[data-testid="community-contribution-review"]').trigger('click')
+  await flushPromises()
+  expect(review).toHaveBeenCalledWith('19')
+  expect(view.find('#community-review-19').exists()).toBe(true)
+  view.unmount()
+})
 
 it('renders existing community card titles and the weighted 7-day ranking from the ranking API', async () => {
   vi.spyOn(communityApi, 'list').mockResolvedValue({
@@ -322,15 +484,76 @@ it('shows the admin weighted ranking and pending contributions with a retry acti
 
   const pendingTable = view.get('[data-testid="admin-pending-table"]').text()
   expect(pendingTable).toContain('#77')
-  expect(pendingTable).toContain('QUEUED')
-  expect(pendingTable).toContain('待处理')
-  expect(pendingTable).toContain('AI_MERGE_FAILED')
+  expect(view.get('[data-testid="admin-pending-status"]').text()).toBe('待重新归并')
+  expect(view.get('[data-testid="admin-pending-author"]').text()).toBe('合成志愿者甲（ID 7）')
+  expect(view.get('[data-testid="admin-pending-case-text"]').text()).toBe('原案例：对方先承诺小额返利。')
+  expect(view.get('[data-testid="admin-pending-text"]').text()).toBe(pendingRow().text)
+  expect(view.get('[data-testid="admin-pending-sources"]').text()).toContain('第三次付款记录')
+  expect(view.get('[data-testid="admin-pending-reason"]').text()).toContain('候选未通过系统校验')
+  expect(pendingTable).toContain('提交时间')
+  expect(pendingTable).toContain('2025/12/31')
+  expect(pendingTable).toContain('INVALID_MODEL_OUTPUT')
+  expect(view.get('.pending-diagnostics').attributes('open')).toBeUndefined()
 
   await view.get('[data-testid="admin-pending-retry"]').trigger('click')
   await flushPromises()
   expect(retry).toHaveBeenCalledWith('77')
   expect(pending).toHaveBeenCalledTimes(2)
   expect(view.get('[data-testid="admin-pending-note"]').text()).toContain('77')
+})
+
+it('explains why a suggestion without a retryable job needs review and keeps submitted text as plain text', async () => {
+  vi.spyOn(adminCommunityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  vi.spyOn(adminCommunityApi, 'pending').mockResolvedValue([
+    pendingRow({ retryable: false, errorCode: 'INPUT_UNSAFE_PENDING', text: '该内容待安全复核，暂不展示', sources: [], caseText: null }),
+    pendingRow({ contributionId: '78', text: '<script>合成脚本</script>', sourceCommentId: '21' }),
+  ])
+  const retry = vi.spyOn(adminCommunityApi, 'retry')
+  const router = await at('/community')
+  const view = mount(AdminCommunityView, { global: { plugins: [signedIn('13'), router] } })
+  await flushPromises()
+  const rows = view.findAll('[data-testid="admin-pending-row"]')
+  expect(rows[0].get('[data-testid="admin-pending-status"]').text()).toBe('待安全复核')
+  expect(rows[0].get('[data-testid="admin-pending-unavailable"]').text()).toContain('去除隐私后重新提交')
+  expect(rows[0].find('[data-testid="admin-pending-retry"]').exists()).toBe(false)
+  expect(rows[0].text()).toContain('固定版本的社区内容暂不可用')
+  expect(rows[0].text()).toContain('未引用案例中的来源材料')
+  expect(rows[1].get('[data-testid="admin-pending-text"]').text()).toBe('<script>合成脚本</script>')
+  expect(rows[1].find('script').exists()).toBe(false)
+  expect(rows[1].text()).toContain('讨论 #21')
+  expect(retry).not.toHaveBeenCalled()
+})
+
+it('keeps an older pending response readable while new detail fields are unavailable', async () => {
+  vi.spyOn(adminCommunityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  vi.spyOn(adminCommunityApi, 'pending').mockResolvedValue([
+    pendingRow({ authorName: undefined, text: undefined, sources: undefined, retryable: undefined }),
+  ])
+  const router = await at('/community')
+  const view = mount(AdminCommunityView, { global: { plugins: [signedIn('13'), router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="admin-pending-author"]').text()).toContain('ID 7')
+  expect(view.get('[data-testid="admin-pending-text"]').text()).toBe('建议正文暂未载入。')
+  expect(view.get('[data-testid="admin-pending-status"]').text()).toBe('详情待加载')
+  expect(view.get('[data-testid="admin-pending-unavailable"]').text()).not.toContain('没有可重试的归并任务')
+  expect(view.text()).not.toContain('未引用案例中的来源材料')
+})
+
+it('lets administrators review held content with a reason before releasing it back to candidate generation', async () => {
+  vi.spyOn(adminCommunityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  vi.spyOn(adminCommunityApi, 'pending').mockResolvedValue([pendingRow({ errorCode: 'CONTENT_REVIEW_REQUIRED', retryable: false, processingNote: '措辞是否有侮辱性需要复核。' })])
+  const moderate = vi.spyOn(adminCommunityApi, 'moderate').mockResolvedValue(undefined)
+  const router = await at('/community')
+  const view = mount(AdminCommunityView, { global: { plugins: [signedIn('13'), router] } })
+  await flushPromises()
+  await view.get('[data-testid="admin-moderation-approve"]').trigger('click')
+  expect(moderate).not.toHaveBeenCalled()
+  expect(view.get('[data-testid="admin-pending-error"]').text()).toContain('复核说明')
+  await view.get('[data-testid="admin-moderation-reason"]').setValue('这是正常的案例讨论，没有攻击特定个人。')
+  await view.get('[data-testid="admin-moderation-approve"]').trigger('click')
+  await flushPromises()
+  expect(moderate).toHaveBeenCalledWith('77','APPROVE','这是正常的案例讨论，没有攻击特定个人。')
+  expect(view.get('[data-testid="admin-pending-note"]').text()).toContain('交成员投票')
 })
 
 it.each([
@@ -340,17 +563,17 @@ it.each([
     { ...sampleCase, topicId: '43' },
     { ...sampleCase, topicId: '44', category: '客服退款', text: '任何案例正文都不是场景名称的依据' },
   ]],
-] as const)('shows only All when %s', async (_description, cases) => {
+] as const)('keeps the community filters available when %s', async (_description, cases) => {
   const list = vi.spyOn(communityApi, 'list').mockResolvedValue({ items: [...cases] })
   const ranking = vi.spyOn(communityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
   const router = await at('/community')
   const view = mount(CommunityView, { global: { plugins: [signedIn(), router] } })
   await flushPromises()
   const filters = view.get('[aria-label="按原案例筛选"]').findAll('button')
-  expect(filters.map(button => button.text())).toEqual(['全部'])
+  expect(filters.map(button => button.text())).toEqual(['全部', '热门', '最新', '待完善', '待投票', '我参与的'])
   expect(filters[0].attributes('aria-pressed')).toBe('true')
   expect(view.findAll('[data-testid="community-item"]')).toHaveLength(cases.length)
-  expect(list).toHaveBeenCalledExactlyOnceWith(undefined, undefined)
+  expect(list).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined, 'ALL')
   expect(ranking).toHaveBeenCalledExactlyOnceWith({ category: undefined })
 })
 
@@ -387,7 +610,7 @@ it('selects approved case groups by ID independently of discussion pagination', 
   await view.get('[data-testid="community-category-all"]').trigger('click')
   await view.get('[data-testid="community-more"]').trigger('click')
   await flushPromises()
-  expect(list).toHaveBeenLastCalledWith(undefined, 'discussion-page-2')
+  expect(list).toHaveBeenLastCalledWith(undefined, 'discussion-page-2', undefined, 'ALL')
   expect(view.findAll('[data-testid="community-item"]')).toHaveLength(2)
   expect(view.findAll('[data-testid="community-case-filter"]')).toHaveLength(3)
   expect(communityApi.outcomeGroups).toHaveBeenCalledTimes(1)

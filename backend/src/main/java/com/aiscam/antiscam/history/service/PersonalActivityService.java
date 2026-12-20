@@ -27,10 +27,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class PersonalActivityService {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Activity(Kind kind, String targetId, String title, Instant at, String mode, int contractVersion,
-            String status) {}
+            String status, String topicId, String caseTitle, String caseCategory) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Page<T>(List<T> items, String nextCursor) {}
-    public enum Kind { WATCH, REVERSE, REPORT, VIDEO, FAVORITE, FOOTPRINT, CONTRIBUTION, REVIEW }
+    public enum Kind { WATCH, REVERSE, REPORT, VIDEO, FAVORITE, FOOTPRINT, CONTRIBUTION, REVIEW, BRANCH }
 
     private static final String SESSION_LIST = """
             SELECT s.id, s.mode AS target_type, %s AS activity_at,
@@ -83,17 +83,48 @@ public class PersonalActivityService {
                     LEFT JOIN video_share sh ON sh.id = f.share_id
                     """, "v.owner_id = :owner OR " + LIVE_SHARE);
             case FOOTPRINT -> WATCH_FOOTPRINT + RECENT_FOOTPRINT + " UNION ALL " + VIDEO_FOOTPRINT + RECENT_FOOTPRINT;
-            case CONTRIBUTION, REVIEW -> null;
+            case CONTRIBUTION -> """
+                    SELECT c.id, 'CONTRIBUTION' AS target_type, c.created_at AS activity_at,
+                        COALESCE(p.metadata_json->>'$.title', CONCAT('提议 #',c.id)) AS title,
+                        c.status AS session_status, c.topic_id,
+                        CASE WHEN cc.approved_title_version_id=cc.source_version_id THEN cc.approved_title END AS case_title,
+                        cc.category AS case_category
+                    FROM community_contribution c LEFT JOIN community_contribution_context p ON p.contribution_id=c.id
+                    LEFT JOIN community_case cc ON cc.topic_id=c.topic_id AND cc.status='VISIBLE'
+                    WHERE c.author_id=:owner
+                    """;
+            case REVIEW -> """
+                    SELECT r.id, 'REVIEW' AS target_type, v.cast_at AS activity_at,
+                        CONCAT('评议 #',r.id,' · ',IF(v.position='FOR','赞成','反对')) AS title,
+                        r.status AS session_status, cv.topic_id
+                    FROM review_vote v JOIN review_item r ON r.id=v.review_id JOIN case_version cv ON cv.id=r.case_version_id
+                    WHERE v.voter_id=:owner AND v.invalidated_at IS NULL
+                    """;
+            case BRANCH -> """
+                    SELECT b.id, 'BRANCH' AS target_type, b.created_at AS activity_at, b.name AS title,
+                        b.status AS session_status, b.topic_id,
+                        CASE WHEN cc.approved_title_version_id=cc.source_version_id THEN cc.approved_title END AS case_title,
+                        cc.category AS case_category
+                    FROM community_branch b
+                    LEFT JOIN community_case cc ON cc.topic_id=b.topic_id AND cc.status='VISIBLE'
+                    WHERE b.created_by=:owner OR EXISTS (
+                        SELECT 1 FROM community_revision r JOIN review_item w ON w.id=r.review_id
+                        JOIN proposal_contribution pc ON pc.proposal_id=w.proposal_id
+                        JOIN community_contribution c ON c.id=pc.contribution_id
+                        WHERE r.branch_id=b.id AND c.author_id=:owner)
+                    """;
         };
         var query = pageQuery(owner, kind.name(), cursor, limit);
         if (kind == Kind.WATCH || kind == Kind.REVERSE) query.addValue("mode", kind.name());
-        if (sql == null) return new Page<>(List.of(), null);
+        boolean hasCaseLabel = kind == Kind.CONTRIBUTION || kind == Kind.BRANCH;
+        boolean community = hasCaseLabel || kind == Kind.REVIEW;
         return page(owner, kind.name(), sql, query, limit, (rs, row) -> {
             String type = rs.getString("target_type");
             return new Activity(kind, rs.getString("id"), rs.getString("title"), time(rs, "activity_at"),
-                    "VIDEO".equals(type) ? null : type, "WATCH".equals(type) ? 3 : 4,
-                    rs.getString("session_status"));
-        }, item -> new Key(item.at(), item.targetId(), item.mode() == null ? "VIDEO" : item.mode()));
+                    community || "VIDEO".equals(type) ? null : type, "WATCH".equals(type) ? 3 : 4,
+                    rs.getString("session_status"), community ? rs.getString("topic_id") : null,
+                    hasCaseLabel ? rs.getString("case_title") : null, hasCaseLabel ? rs.getString("case_category") : null);
+        }, item -> new Key(item.at(), item.targetId(), community ? kind.name() : item.mode() == null ? "VIDEO" : item.mode()));
     }
 
     public Page<Trash> trash(long owner, PersonalAssetLifecycle.Kind kind,

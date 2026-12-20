@@ -116,7 +116,8 @@ class CommunityHttpMySqlIT {
     void seed() {
         CLOCK.set(BASE);
         jdbc.execute("SET FOREIGN_KEY_CHECKS=0");
-        for (String table : new String[]{"review_decision", "review_vote", "review_item", "material_proposal",
+        for (String table : new String[]{"community_review_notice", "community_case_publication", "community_review_context",
+                "community_contribution_assessment", "review_decision", "review_vote", "review_item", "material_proposal",
                 "community_contribution", "community_comment", "community_like", "community_case", "case_check",
                 "case_evidence", "case_version", "case_topic", "voice_transcript", "admin_issue", "domain_job",
                 "command_receipt", "audit_event", "volunteer_membership", "sys_user"}) {

@@ -63,7 +63,7 @@ import static org.junit.jupiter.api.Assertions.*;
         VoiceTranscriptRepository.class, VoiceAudioStore.class, CaseCheckExecutor.class, AppealService.class,
         MembershipService.class, CommunityRepository.class, CommunityService.class, ReviewRepository.class,
         ReviewService.class, RankingService.class, CommunityAdmissionService.class,
-        ContributionMergeExecutor.class, ContributionMergeApplier.class,
+        ContributionMergeExecutor.class, ContributionMergeApplier.class, com.aiscam.antiscam.community.CommunityWorkflowRepository.class,
         JacksonAutoConfiguration.class, CommunityReviewMySqlIT.FakeConfig.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class CommunityReviewMySqlIT {
@@ -216,7 +216,9 @@ class CommunityReviewMySqlIT {
         jdbc.update("UPDATE volunteer_membership SET status='ACTIVE', row_version=row_version+1 "
                 + "WHERE user_id IN (7,8,9,10,11)");
         jdbc.execute("SET FOREIGN_KEY_CHECKS=0");
-        for (String table : new String[]{"review_decision", "review_vote", "review_item", "material_proposal",
+        for (String table : new String[]{"community_review_notice", "community_case_publication", "community_review_context",
+                "community_proposal_relation", "proposal_contribution", "community_review_binding", "community_contribution_context", "community_revision", "community_branch",
+                "community_contribution_assessment", "review_decision", "review_vote", "review_item", "material_proposal",
                 "community_contribution", "community_comment", "community_like", "community_case", "case_check",
                 "case_evidence", "case_version", "case_topic", "voice_transcript", "admin_issue", "domain_job",
                 "command_receipt", "audit_event"}) {
@@ -354,14 +356,15 @@ class CommunityReviewMySqlIT {
                 () -> communityService.contribute(V2, Long.toString(topicId), contribution(
                         baseVersionId, "转发他人的评论", List.of(sourceRef), comment.commentId()))).status);
 
-        String key = UUID.randomUUID().toString();
         ObjectNode forward = contribution(baseVersionId, "补充事实：对方还要求共享屏幕。", List.of(sourceRef),
                 comment.commentId());
         var first = communityService.contribute(V1, Long.toString(topicId), forward);
         var replay = communityService.contribute(V1, Long.toString(topicId), forward);
         assertEquals(first.contributionId(), replay.contributionId(), "同一 requestKey 必须返回同一投稿");
         assertEquals("QUEUED", first.status());
-        ObjectNode changed = contribution(baseVersionId, "换了内容的补充", List.of(sourceRef), comment.commentId());
+        ObjectNode secondForward = contribution(baseVersionId, "再次转交同一评论", List.of(sourceRef), comment.commentId());
+        assertEquals(first.contributionId(), communityService.contribute(V1, Long.toString(topicId), secondForward).contributionId());
+        ObjectNode changed = forward.deepCopy().put("text", "换了内容的补充");
         assertEquals(409, assertThrows(ApiException.class,
                 () -> communityService.contribute(V1, Long.toString(topicId), changed)).status,
                 "同键不同体必须是 409");
@@ -767,7 +770,7 @@ class CommunityReviewMySqlIT {
         assertNull(jdbc.queryForObject("SELECT job_id FROM community_contribution WHERE id=?", Long.class,
                 unsafeContributionId));
         assertTrue(community.pendingContributions(20).stream()
-                        .anyMatch(row -> row.id() == unsafeContributionId),
+                        .anyMatch(row -> row.contribution().id() == unsafeContributionId),
                 "待安全复核补充需在后台可追踪");
         assertEquals(0, count("SELECT COUNT(*) FROM domain_job WHERE kind='COMMUNITY_MERGE'"),
                 "待安全复核补充不得创建外部模型任务");
@@ -1141,6 +1144,19 @@ class CommunityReviewMySqlIT {
                 VALUES (?, 'PASS', 0, 0, 0, 80, 'V4-REVIEW-1', JSON_OBJECT(), ?, ?)
                 """, reviewId, versionId, CLOCK.instant());
         jdbc.update("UPDATE review_item SET status='PASSED', closed_at=? WHERE id=?", CLOCK.instant(), reviewId);
+        jdbc.update("""
+                INSERT INTO community_revision(branch_id,review_id,text,summary,modes_json,created_at)
+                SELECT branch_id,review_id,base_text,'合成初始版本',JSON_ARRAY(),?
+                FROM community_review_binding WHERE review_id=?
+                """, CLOCK.instant(), reviewId);
+        jdbc.update("""
+                UPDATE community_branch b JOIN community_revision r ON r.branch_id=b.id
+                SET b.status='ACTIVE',b.head_revision_id=r.id WHERE r.review_id=?
+                """, reviewId);
+        jdbc.update("""
+                UPDATE community_review_binding w JOIN community_revision r ON r.review_id=w.review_id
+                SET w.application_status='APPLIED',w.result_revision_id=r.id WHERE w.review_id=?
+                """, reviewId);
     }
 
     private String contributionStatus(long contributionId) {

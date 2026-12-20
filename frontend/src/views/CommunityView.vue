@@ -2,19 +2,27 @@
 import { computed, onMounted, ref } from 'vue'
 import { communityApi } from '../api/community'
 import type { CommunityCase, CommunityOutcomeGroup, RankView } from '../api/community'
-import { categoryText } from '../api/cases'
+import { categories, categoryText } from '../api/cases'
 import { formatShanghai } from '../utils/time'
+import CommunityNotices from '../components/CommunityNotices.vue'
 
 const items = ref<CommunityCase[]>([]), cursor = ref<string | null>(null), hasMore = ref(false)
 const busy = ref(true), error = ref('')
 const ranking = ref<RankView[]>([]), rankingAsOf = ref('')
 const rankingBusy = ref(true), rankingError = ref('')
 const groups = ref<CommunityOutcomeGroup[]>([])
+const queryText = ref(''), submittedSearch = ref(''), categoryFilter = ref(''), feedFilter = ref('ALL')
+const filters = [
+  ['ALL', '全部'], ['HOT', '热门'], ['LATEST', '最新'], ['NEEDS_WORK', '待完善'],
+  ['TO_VOTE', '待投票'], ['PARTICIPATED', '我参与的'],
+] as const
 const selectedTopicId = ref('')
 const groupsBusy = ref(true), groupsError = ref('')
+let feedRequest = 0
 const visibleGroups = computed(() => selectedTopicId.value
   ? groups.value.filter(group => group.topicId === selectedTopicId.value)
-  : groups.value.filter(group => group.outcomes.length > 0))
+  : groups.value.filter(group => group.outcomes.length > 0 && !items.value.some(item => item.topicId === group.topicId)))
+const outcomesByTopic = computed(() => new Map(groups.value.map(group => [group.topicId, group.outcomes])))
 
 async function loadGroups() {
   groupsBusy.value = true
@@ -29,15 +37,25 @@ async function loadGroups() {
 }
 
 async function load(more = false) {
+  const request = ++feedRequest
   busy.value = true; error.value = ''
   try {
-    const page = await communityApi.list(undefined, more && cursor.value ? cursor.value : undefined)
+    const page = await communityApi.list(categoryFilter.value || undefined, more && cursor.value ? cursor.value : undefined,
+      submittedSearch.value || undefined, feedFilter.value === 'HOT' ? 'ALL' : feedFilter.value)
+    if (request !== feedRequest) return
     items.value = more ? [...items.value, ...page.items] : page.items
     cursor.value = page.nextCursor ?? null
     hasMore.value = Boolean(page.nextCursor)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '社区内容加载失败，请重试'
-  } finally { busy.value = false }
+    if (request === feedRequest) error.value = cause instanceof Error ? cause.message : '社区内容加载失败，请重试'
+  } finally { if (request === feedRequest) busy.value = false }
+}
+
+function selectFeed(filter: string) {
+  const changed = feedFilter.value !== filter
+  selectedTopicId.value = ''
+  feedFilter.value = filter
+  if (filter !== 'HOT' && changed) void load()
 }
 
 // 热榜与主列表分别加载：热榜失败只显示行内提示，不影响列表与分页。
@@ -58,11 +76,27 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
 
 <template>
   <div class="home-layout case-page" data-testid="community" :aria-busy="busy">
-    <header class="configuration-section case-heading"><span class="eyebrow">志愿者社区</span><h1>社区案例与固定版本评议</h1>
-      <p>这里只展示已通过检查、达到三星完整度且完成脱敏的固定版本。评议中的内容不会自动改变公共画像或发布素材。</p>
+    <CommunityNotices />
+    <header class="configuration-section case-heading"><h1>志愿者社区</h1>
+      <nav class="category-filter" aria-label="我的社区">
+        <RouterLink to="/cases/new" class="button button-primary">提交案例</RouterLink>
+        <RouterLink to="/cases" class="button button-light">我的投稿</RouterLink>
+        <button class="button button-light" @click="selectFeed('TO_VOTE')">待我投票</button>
+        <RouterLink to="/me?kind=CONTRIBUTION" class="button button-light">我的提议</RouterLink>
+        <RouterLink to="/me?kind=REVIEW" class="button button-light">我的贡献</RouterLink>
+      </nav>
+      <form class="category-filter feed-search" @submit.prevent="submittedSearch = queryText.trim(); if (feedFilter === 'HOT') feedFilter = 'ALL'; load()">
+        <label>标题或关键词 <input v-model="queryText" maxlength="120" /></label>
+        <label>诈骗类型 <select v-model="categoryFilter" @change="if (feedFilter === 'HOT') feedFilter = 'ALL'; load()">
+          <option value="">全部类型</option>
+          <option v-for="type in categories" :key="type.value" :value="type.value">{{ type.label }}</option>
+        </select></label>
+        <button class="button button-light">搜索</button>
+      </form>
       <div class="category-filter" role="group" aria-label="按原案例筛选">
-        <button class="chip" :class="{ 'chip-active': !selectedTopicId }" type="button"
-          :aria-pressed="!selectedTopicId" data-testid="community-category-all" @click="selectedTopicId = ''">全部</button>
+        <button v-for="[value, label] in filters" :key="value" class="chip" :class="{ 'chip-active': !selectedTopicId && feedFilter === value }"
+          type="button" :aria-pressed="!selectedTopicId && feedFilter === value" :data-testid="value === 'ALL' ? 'community-category-all' : undefined"
+          @click="selectFeed(value)">{{ label }}</button>
         <button v-for="group in groups" :key="group.topicId" class="chip"
           :class="{ 'chip-active': selectedTopicId === group.topicId }" type="button"
           :aria-pressed="selectedTopicId === group.topicId" data-testid="community-case-filter"
@@ -112,7 +146,7 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
       <p v-else class="field-help" data-testid="community-outcomes-empty">这个案例目前没有保留结果。</p>
     </section>
 
-    <template v-if="!selectedTopicId">
+    <template v-if="!selectedTopicId && feedFilter !== 'HOT'">
     <p v-if="busy && !items.length" class="loading-state motion-pending" data-testid="community-loading" role="status">正在读取社区内容…</p>
     <section v-if="error" class="load-error" data-testid="community-error" role="alert">
       <p>{{ error }}</p><button class="button button-primary" data-testid="community-retry" :disabled="busy" @click="load(items.length > 0)">重新读取</button>
@@ -122,13 +156,24 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
     </section>
     <ul v-if="items.length" class="community-list" data-testid="community-list">
       <li v-for="item in items" :key="item.topicId">
-        <RouterLink :to="`/community/cases/${item.topicId}`" class="configuration-section community-card" data-testid="community-item">
+        <article class="configuration-section community-card">
+          <RouterLink :to="`/community/cases/${item.topicId}`" class="community-card-link" data-testid="community-item">
           <span class="eyebrow">{{ categoryText(item.category) }} · ★{{ item.stars ?? '—' }}</span>
-          <h2>{{ categoryText(item.category) }}</h2>
-          <p class="community-summary">{{ item.text.slice(0, 80) }}{{ item.text.length > 80 ? '…' : '' }}</p>
+          <h2>{{ item.stats?.title ?? categoryText(item.category) }}</h2>
+          <p v-if="item.published" class="field-help">已更新为评议 #{{ item.published.reviewId }} 通过的版本</p>
+          <p class="community-summary">{{ (item.published?.text ?? item.text).slice(0, 80) }}{{ (item.published?.text ?? item.text).length > 80 ? '…' : '' }}</p>
           <p v-if="item.unsourced" class="unsourced-note" data-testid="community-unsourced"><strong class="unsourced-badge">无来源</strong> 未核实事实，仅社区讨论</p>
-          <p class="field-help">固定版本 {{ item.versionId }} · 已脱敏来源 {{ item.sources.length }} 条 · 查看详情与评议 →</p>
-        </RouterLink>
+          <p v-if="item.stats" class="field-help">{{ item.stats.participantCount }} 人参与 · {{ item.stats.commentCount }} 条评论 ·
+            {{ item.stats.proposalCount }} 项提议 · {{ item.stats.branchCount }} 个分支 · {{ item.stats.adaptationCount }} 个版本可交接演绎 ·
+            {{ formatShanghai(item.stats.updatedAt) }} 更新</p>
+          <p v-else class="field-help">固定版本 {{ item.versionId }} · 已脱敏来源 {{ item.sources.length }} 条</p>
+          </RouterLink>
+          <ul v-if="outcomesByTopic.get(item.topicId)?.length" class="retained-list">
+            <li v-for="outcome in outcomesByTopic.get(item.topicId)" :key="outcome.reviewId">
+              <RouterLink :to="{ path: `/community/cases/${item.topicId}`, query: { review: outcome.reviewId } }">{{ outcome.title }}</RouterLink>
+            </li>
+          </ul>
+        </article>
       </li>
     </ul>
     <button v-if="hasMore && !error" class="button button-light" data-testid="community-more" :disabled="busy" :aria-busy="busy" @click="load(true)">{{ busy ? '正在读取…' : '加载更多' }}</button>
@@ -141,6 +186,7 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
 .case-heading h1 { margin-bottom:8px; }
 .case-heading p { color:var(--muted); margin:0 0 12px; }
 .category-filter { display:flex; flex-wrap:wrap; gap:8px; }
+.feed-search { margin:16px 0; align-items:center; }
 .chip { border:1px solid var(--border); background:var(--surface); border-radius:999px; padding:6px 12px; cursor:pointer; }
 .chip-active { background:var(--navy); color:#fff; border-color:var(--navy); }
 .ranking-section { border-top:3px solid #486e8b; }
@@ -157,6 +203,8 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
 .community-list { list-style:none; margin:0 0 16px; padding:0; display:grid; gap:12px; }
 .community-card { display:block; color:inherit; border:1px solid var(--border); border-radius:4px; padding:14px 16px; }
 .community-card h2 { margin:6px 0; overflow-wrap:anywhere; }
+.community-card-link { display:block; color:inherit; }
+.retained-list { margin:8px 0 0; padding-inline-start:20px; }
 .community-summary { color:var(--muted); margin:0 0 8px; overflow-wrap:anywhere; }
 .unsourced-note { border-left:3px solid #c79a45; background:#fdf7e8; color:#5a4a2a; padding:5px 9px; font-size:13px; margin:6px 0; }
 .unsourced-badge { color:#8a5a15; font-weight:700; }

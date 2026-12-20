@@ -28,6 +28,7 @@ public class ReviewService {
     private final MembershipRepository memberships;
     private final CommunityRepository community;
     private final ReviewRepository reviews;
+    private final CommunityWorkflowRepository workflow;
     private final SignedCursor cursors = new SignedCursor();
     private final ObjectMapper mapper;
     private final CommunityConfig.ReviewClock clock;
@@ -35,14 +36,16 @@ public class ReviewService {
 
     public ReviewService(SubmissionAccess access, MembershipRepository memberships, CommunityRepository community,
                          ReviewRepository reviews, ObjectMapper mapper, CommunityConfig.ReviewClock clock,
-                         PlatformTransactionManager transactions) {
+                         PlatformTransactionManager transactions, CommunityWorkflowRepository workflow) {
         this.access = access;
         this.memberships = memberships;
         this.community = community;
         this.reviews = reviews;
+        this.workflow = workflow;
         this.mapper = mapper;
         this.clock = clock;
         this.transactions = new TransactionTemplate(transactions);
+        this.transactions.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     @Transactional(readOnly = true)
@@ -118,8 +121,7 @@ public class ReviewService {
         }
         var before = reviews.counts(reviewId);
         boolean expired = !now.isBefore(row.eligibleAt());
-        if (expired && before.valid() >= row.minVoters()) {
-            settle(row, now);
+        if (expired && before.valid() >= row.minVoters() && settle(row, now)) {
             return new Outcome(null, true);
         }
         var prior = reviews.vote(reviewId, userId);
@@ -156,7 +158,8 @@ public class ReviewService {
                 throw new ApiException(409, "VERSION_CONFLICT", "评议对象已变化，请刷新后重试",
                         new ErrorDetail(List.of(), null, row.rowVersion() + 1));
             }
-            if (!now.isBefore(row.eligibleAt()) && reviews.counts(reviewId).valid() >= row.minVoters()) {
+            if (!now.isBefore(row.eligibleAt()) && reviews.counts(reviewId).valid() >= row.minVoters()
+                    && workflow.canSettle(workflow.binding(row.id()))) {
                 throw new ApiException(409, "STATE_CONFLICT", "评议已足额，不接受撤票");
             }
             reviews.deleteVote(reviewId, userId);
@@ -166,17 +169,16 @@ public class ReviewService {
 
     private record Outcome(CommunityViews.ReviewView view, boolean lateRejected) {}
 
-    @Transactional
     public boolean settleExpired(long reviewId) {
-        Instant now = clock.now();
-        var row = reviews.lock(reviewId).orElse(null);
-        if (row == null || !"OPEN".equals(row.status()) || now.isBefore(row.eligibleAt())) return false;
-        if (reviews.counts(reviewId).valid() < row.minVoters()) return false;
-        return settle(row, now);
+        return Boolean.TRUE.equals(transactions.execute(status -> {
+            Instant now = clock.now();
+            var row = reviews.lock(reviewId).orElse(null);
+            if (row == null || !"OPEN".equals(row.status()) || now.isBefore(row.eligibleAt())) return false;
+            return settle(row, now);
+        }));
     }
 
     /** Reentrant expiry settlement used by the scanner: no request is needed after the 24h window elapses. */
-    @Transactional
     public int settleDue(int limit) {
         int settled = 0;
         for (long reviewId : reviews.dueSettlements(clock.now(), limit)) {
@@ -188,27 +190,73 @@ public class ReviewService {
     /** Voiding keeps the original tally snapshot untouched; a settled decision is never rewritten. */
     @Transactional
     public boolean invalidateVote(long reviewId, long voterId, String reason) {
-        if (reason == null || reason.isBlank() || reason.length() > 200) {
+        return invalidateVote(null, reviewId, voterId, reason);
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public boolean invalidateVote(Account account, long reviewId, long voterId, String reason) {
+        Long admin = null;
+        if (account != null) {
+            admin = CommunityService.parseId(account.id());
+            if (account.role() != com.aiscam.antiscam.auth.domain.UserRole.ADMIN
+                    || !community.isAdmin(admin, account.username())) {
+                throw new ApiException(403, "FORBIDDEN", "需要有效的管理员身份");
+            }
+        }
+        var sanitized = CommunityRedactor.sanitize(reason);
+        if (!sanitized.safe() || sanitized.text().length() > 200) {
             throw new ApiException(422, "VALIDATION_FAILED", "作废理由必填且不超过 200 个字符");
         }
+        reason = sanitized.text();
         var row = reviews.lock(reviewId).orElseThrow(ApiException::notFound);
         Instant now = clock.now();
         int changed = reviews.invalidateVote(reviewId, voterId, reason, now);
         if (changed == 1) {
-            community.insertAudit(null, "ADMIN", "REVIEW_VOTE_INVALIDATED", "review:" + reviewId,
+            community.insertAudit(admin, "ADMIN", "REVIEW_VOTE_INVALIDATED", "review:" + reviewId,
                     "VALID:" + voterId, "VOID", reason, "review-void-" + reviewId, now);
             if (reviews.decision(reviewId).isPresent()) {
                 community.insertAudit(null, "ADMIN", "REVIEW_SNAPSHOT_PRESERVED", "review:" + reviewId,
                         row.status(), row.status(), "结算后的 tally 快照保持不变，如需改变结论必须重新评议",
                         "review-void-" + reviewId, now);
+                var updated = reviews.counts(reviewId);
+                boolean stillPasses = updated.valid() >= row.minVoters()
+                        && (long) updated.forVotes() * 100 >= (long) updated.valid() * row.minPercent();
+                if ("PASSED".equals(row.status()) && !stillPasses) {
+                    var binding = workflow.suspendApplied(row, now);
+                    if (binding != null) openRevalidation(row, binding, now);
+                }
             }
         }
         return changed == 1;
     }
 
+    private void openRevalidation(ReviewRepository.ReviewRow row, CommunityWorkflowRepository.Binding binding, Instant now) {
+        var admitted = community.admittedByVersion(row.caseVersionId()).orElse(null);
+        if (admitted == null) return;
+        var context = workflow.context(row.id());
+        String candidate = context.candidateText() == null ? binding.baseText() : context.candidateText();
+        var draft = new ContributionMergeModel.Draft(row.kind(), row.scope(), row.directionKey(), candidate,
+                reviews.evidence(row), reviews.diff(row), "重新确认原评议的决定。"+row.effect(),
+                reviews.applicableModes(row), context.assessment());
+        int revision = reviews.nextRevision(row.caseVersionId(), row.kind(), row.directionKey());
+        Long source = workflow.sourceContributionId(row.proposalId());
+        String key = "revalidation:" + row.id();
+        long proposal = reviews.insertProposal(row.caseVersionId(), admitted.authorId(), source, draft, revision, "FROZEN", now);
+        long review = reviews.insertReview(row.caseVersionId(), proposal, key,
+                ContributionMergeApplier.frozenHash(key, revision, draft), draft, revision, row.unsourced(),
+                now, now.plusSeconds(windowSeconds()), row.minPercent());
+        workflow.freeze(review, draft);
+        workflow.bind(review, binding.action(), binding.branchId(), binding.baseRevisionId(), binding.draftBranchId(), binding.baseText());
+        workflow.linkRevalidation(review, row.id());
+        if (source != null) workflow.linkContributions(proposal, source, workflow.contributionIds(row.proposalId()));
+        workflow.notifyCaseMembers(admitted.topicId(), review, "CANDIDATE", now);
+    }
+
     private boolean settle(ReviewRepository.ReviewRow row, Instant now) {
         var counts = reviews.counts(row.id());
         if (counts.valid() < row.minVoters()) return false;
+        var binding = workflow.binding(row.id());
+        if (!workflow.canSettle(binding)) return false;
         boolean pass = (long) counts.forVotes() * 100 >= (long) counts.valid() * row.minPercent();
         String decision = pass ? "PASS" : "REJECT";
         Long factVersionId = null;
@@ -221,16 +269,45 @@ public class ReviewService {
         }
         reviews.closeReview(row.id(), pass ? "PASSED" : "REJECTED", now);
         reviews.markProposal(row.proposalId(), decision, now);
-        if (pass) {
+        if (binding != null) {
+            workflow.applyDecision(row, binding, pass, reviews.applicableModes(row), now);
+            if (pass && "AMEND".equals(binding.action()) && binding.revalidatesReviewId() == null
+                    && "REVIEW_REQUIRED".equals(workflow.binding(row.id()).status())) {
+                recheckAmendment(row, binding, now);
+            }
+        } else if (pass) {
             // Only the newest adopted proposal of the same review object/direction stays "still effective" for
             // ranking; independently adopted directions are left untouched.
             reviews.supersedeAccepted(row.caseVersionId(), row.kind(), row.directionKey(), row.proposalId(), now);
+            workflow.publish(row, now);
         }
         community.insertAudit(null, "SYSTEM", "REVIEW_DECIDED", "review:" + row.id(), "OPEN", decision,
                 "valid=" + counts.valid() + " for=" + counts.forVotes() + " against=" + counts.againstVotes()
                         + " minPercent=" + row.minPercent() + " factVersion=" + factVersionId,
                 "review-" + row.id(), now);
         return true;
+    }
+
+    private void recheckAmendment(ReviewRepository.ReviewRow review, CommunityWorkflowRepository.Binding binding, Instant now) {
+        var branch = workflow.branch(binding.branchId());
+        if (!"ACTIVE".equals(branch.status()) || branch.headRevisionId() == null) return;
+        Long originalId = workflow.sourceContributionId(review.proposalId());
+        if (originalId == null) return;
+        List<String> origins = workflow.contributionIds(review.proposalId());
+        var original = community.contribution(originalId).orElse(null);
+        var proposal = workflow.proposal(originalId);
+        if (original == null || proposal == null) return;
+        var data = proposal.data();
+        String message = "原票决审核时基础版本已变化，请以当前正文重新核对修改范围和原有依据。"
+                + (data.reason() == null ? "" : " 原因：" + data.reason());
+        var recheck = new CommunityWorkflowRepository.ProposalData("AMEND", data.title(), data.category(),
+                data.selection(), null, message, Long.toString(originalId), data.sourceRevisionId(),
+                origins, data.sources(), review.kind());
+        long contribution = community.insertContribution(original.topicId(), original.caseVersionId(),
+                original.baseVersionId(), original.authorId(), original.body(), original.sourceRefs(), null, now);
+        workflow.saveProposal(contribution, binding.branchId(), Long.valueOf(branch.headRevisionId()), null, recheck);
+        long job = community.insertJob("COMMUNITY_MERGE", "contribution:" + contribution, "contribution:" + contribution, now);
+        community.updateContribution(contribution, "QUEUED", null, job, now);
     }
 
     private String tallyJson(ReviewRepository.Counts counts, ReviewRepository.ReviewRow row) {
@@ -259,11 +336,25 @@ public class ReviewService {
         }
         String myVote = reviews.vote(row.id(), viewerId)
                 .filter(vote -> vote.invalidatedAt() == null).map(ReviewRepository.VoteRow::position).orElse(null);
+        var context = workflow.context(row.id());
+        var binding = workflow.binding(row.id());
         return new CommunityViews.ReviewView(Long.toString(row.id()), Long.toString(row.caseVersionId()),
-                row.frozenHash(), row.kind(), row.scope(), row.status(), reviews.evidence(row), reviews.diff(row),
+                row.frozenHash(), row.kind(), row.scope(), row.status(), reviews.evidence(row),
+                binding != null && "INITIAL".equals(binding.action()) ? List.of() : reviews.diff(row),
                 row.effect(), row.openedAt(), row.eligibleAt(), row.minVoters(), row.minPercent(), forCount,
-                againstCount, myVote, reviews.applicableModes(row), row.unsourced());
+                againstCount, myVote, reviews.applicableModes(row), row.unsourced(),
+                binding != null && "INITIAL".equals(binding.action()) && context.candidateText() == null
+                        ? binding.baseText() : context.candidateText(),
+                binding != null && "INITIAL".equals(binding.action()) ? null : context.assessment(),
+                context.publicationStatus(), binding == null ? "AMEND" : binding.action(),
+                binding == null ? null : Long.toString(binding.branchId()),
+                binding == null ? null : id(binding.baseRevisionId()), binding == null ? null : id(binding.draftBranchId()),
+                binding == null ? null : binding.status(), binding == null ? null : id(binding.resultRevisionId()),
+                workflow.contributionIds(row.proposalId()), Long.toString(community.admittedByVersion(row.caseVersionId())
+                        .orElseThrow(ApiException::notFound).topicId()));
     }
+
+    private static String id(Long value) { return value == null ? null : value.toString(); }
 
     private String parseFrozenHash(JsonNode body) {
         if (body == null || !body.isObject() || !body.hasNonNull("frozenHash")) {

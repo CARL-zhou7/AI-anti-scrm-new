@@ -27,6 +27,8 @@ public class CommunityOutcomeService {
             AND p.direction_key = r.direction_key AND p.revision = r.revision
             AND p.source_contribution_id IS NOT NULL AND r.scope = 'CASE' AND p.scope = 'CASE'
             AND p.target_ref = CONCAT('case_version:', r.case_version_id)
+            AND NOT EXISTS (SELECT 1 FROM community_review_context ctx
+                WHERE ctx.review_id=r.id AND ctx.publication_status='BLOCKED')
             AND (r.kind = 'FACT' OR EXISTS (
                 SELECT 1 FROM review_item fact
                 JOIN review_decision fd ON fd.review_id = fact.id AND fd.decision = 'PASS'

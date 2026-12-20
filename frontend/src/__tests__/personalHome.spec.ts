@@ -11,8 +11,36 @@ import { reportApi } from '../api/report'
 import { simulationApi } from '../api/simulation'
 import { ApiError, http } from '../api/http'
 import type { ActivityPage } from '../api/cases'
+import PersonalHomeView from '../views/PersonalHomeView.vue'
 
 afterEach(() => vi.restoreAllMocks())
+
+it('shows the case name on proposal and branch records, with a labeled fallback for unnamed cases', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const auth = useAuthStore()
+  auth.account = { id: '7', username: '测试甲', role: 'USER' }
+  auth.ready = true
+  vi.spyOn(membershipApi, 'mine').mockResolvedValue({ userId: '7', status: 'ACTIVE', version: '1' })
+  const item = { at: '2026-12-13T00:00:00Z', contractVersion: 4, caseCategory: 'TASK_REBATE' }
+  vi.spyOn(personalHomeApi, 'activity').mockImplementation(async kind => ({ items: kind === 'CONTRIBUTION'
+    ? [{ ...item, kind, targetId: '12', topicId: '42', title: '提议 #12', caseTitle: '虚假返利任务要求垫付' }]
+    : [{ ...item, kind, targetId: '51', topicId: '43', title: '主分支' }] }))
+  await router.push('/me?kind=CONTRIBUTION')
+  const view = mount(PersonalHomeView, { global: { plugins: [pinia, router] } })
+  try {
+    await flushPromises()
+    expect(view.get('.personal-activity li').text()).toContain('所属案例：虚假返利任务要求垫付 · 案例 #42')
+    expect(view.get('.personal-activity a').attributes('href')).toBe('/community/cases/42?proposal=12')
+    await router.push('/me?kind=BRANCH')
+    await flushPromises()
+    expect(view.get('.personal-activity li').text()).toContain('所属案例：刷单返利诈骗 · 案例 #43')
+    expect(view.get('.personal-activity a').attributes('href')).toBe('/community/cases/43?branch=51')
+  } finally {
+    view.unmount()
+  }
+})
 
 it('opens personal records through the real router, isolates accounts and preserves legacy URLs', async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})

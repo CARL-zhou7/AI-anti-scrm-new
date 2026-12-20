@@ -15,14 +15,21 @@ public final class CommunityViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CaseView(String topicId, String versionId, String category, String text, String reviewVerdict,
                            Integer stars, List<String> missing, List<String> questions, String visibility,
-                           List<Source> sources, boolean unsourced) {}
+                           List<Source> sources, boolean unsourced, PublicationView published, CardStats stats) {}
+
+    public record CardStats(String title, int participantCount, int commentCount, int proposalCount,
+                            int branchCount, int adaptationCount, Instant updatedAt) {}
+    public record AdminEntry(String id, String topicId, String title, String status, String detail, Instant at) {}
 
     /** Community detail adds the case-home counters that the list payload does not need. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CaseDetailView(String topicId, String versionId, String category, String text, String reviewVerdict,
                                  Integer stars, List<String> missing, List<String> questions, String visibility,
                                  List<Source> sources, boolean unsourced, int likeCount, int commentCount,
-                                 boolean liked) {}
+                                 boolean liked, PublicationView published, CardStats stats,
+                                 CommunityWorkflowRepository.Branch branch, CommunityWorkflowRepository.Revision revision) {}
+
+    public record PublicationView(String reviewId, String text, Instant publishedAt) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CasePage(List<CaseView> items, String nextCursor) {}
@@ -37,6 +44,17 @@ public final class CommunityViews {
     public record ContributionView(String contributionId, String jobId, String status) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ContributionDetailView(String contributionId, String authorId, String versionId, String text,
+                                         String status, String jobStatus, String errorCode, List<String> reviewIds,
+                                         Instant createdAt, String processingNote, String topicId, String branchId,
+                                         String baseRevisionId, String draftBranchId, String title, String category,
+                                         String reason, String editedText, String revisesId, String sourceRevisionId,
+                                         List<String> jointIds, List<Source> sources, String intent, List<String> relatedIds) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ContributionPage(List<ContributionDetailView> items, String nextCursor) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record DiffView(String field, String before, String after) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -44,14 +62,20 @@ public final class CommunityViews {
                              String status, List<Source> evidence, List<DiffView> diff, String effect,
                              Instant openedAt, Instant eligibleAt, int minVoters, int minPercent,
                              int forCount, int againstCount, String myVote, List<String> applicableModes,
-                             boolean unsourced) {}
+                             boolean unsourced, String candidateText, ContributionMergeModel.Assessment assessment,
+                             String publicationStatus, String action, String branchId, String baseRevisionId,
+                             String draftBranchId, String applicationStatus, String resultRevisionId,
+                             List<String> contributionIds, String topicId) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ReviewPage(List<ReviewView> items, String nextCursor) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PendingContributionView(String contributionId, String topicId, String versionId, String authorId,
-                                          String status, String errorCode, Instant updatedAt) {}
+                                          String authorName, String category, String caseText, String text,
+                                          List<Source> sources, String sourceCommentId, String status,
+                                          String errorCode, boolean retryable, Instant createdAt, Instant updatedAt,
+                                          String processingNote) {}
 
     /**
      * Weighted rolling-7-day ranking row. {@code score} is the normalized weighted sum on a 100-point scale

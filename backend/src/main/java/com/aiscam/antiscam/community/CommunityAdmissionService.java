@@ -19,12 +19,14 @@ public class CommunityAdmissionService {
     private final CommunityRepository community;
     private final ReviewRepository reviews;
     private final CommunityConfig.ReviewClock clock;
+    private final CommunityWorkflowRepository workflow;
 
     public CommunityAdmissionService(CommunityRepository community, ReviewRepository reviews,
-                                     CommunityConfig.ReviewClock clock) {
+                                     CommunityConfig.ReviewClock clock, CommunityWorkflowRepository workflow) {
         this.community = community;
         this.reviews = reviews;
         this.clock = clock;
+        this.workflow = workflow;
     }
 
     @Transactional
@@ -70,6 +72,9 @@ public class CommunityAdmissionService {
                 .toList();
         long reviewId = reviews.insertAdmissionFactReview(versionId, topic.authorId(), projection.text(),
                 publicSources, unsourced, now);
+        long branch = workflow.createBranch(topicId, null, "主分支", "初始案例确认", topic.authorId(), now);
+        workflow.bind(reviewId, "INITIAL", branch, null, null, projection.text());
+        workflow.notifyMembers(topicId, reviewId, "CANDIDATE", now);
         community.insertAudit(null, "SYSTEM", "REVIEW_OPENED", "review:" + reviewId, "FROZEN", "OPEN",
                 "admission frozen FACT object; eligible at +24h, 3 voters, 80%", "admission-" + versionId, now);
         return true;

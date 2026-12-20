@@ -92,7 +92,7 @@ class ContributionMergeValidatorTest {
 
     @Test
     void acceptsBackendDefinedDraftAndMasksItsDiff() {
-        var draft = new ContributionMergeModel.Draft("ADAPTATION", "CASE", "teaching", "合成归并后的案例正文。",
+        var draft = new ContributionMergeModel.Draft("ADAPTATION", "CASE", "teaching", "新增核对身份环节，拨打 13600004444 核实。",
                 List.of(new CommunityViews.Source("5", "TESTIMONY", "对方昵称任务专员，收款账号 6222020200112233445。",
                         "https://news.example.com/report/1")),
                 List.of(new CommunityViews.DiffView("教学环节", "原案例只展示转账要求",
@@ -103,5 +103,19 @@ class ContributionMergeValidatorTest {
         assertEquals("教学环节", drafts.getFirst().diff().getFirst().field());
         assertFalse(drafts.getFirst().diff().getFirst().after().contains("13600004444"), "模型输出的号码必须脱敏");
         assertTrue(drafts.getFirst().diff().getFirst().after().contains("****"));
+    }
+
+    @Test
+    void acceptsDateAliasesAndAdditionsWithoutRequiringAnUnrelatedCitation() {
+        var date = new ContributionMergeModel.Draft("FACT", "CASE", "time", "案发日期调整为2025年12月2日。",
+                List.of(), List.of(new CommunityViews.DiffView("时间", "2025年12月1日", "2025年12月2日")),
+                "时间纠错，待成员核对", List.of());
+        var normalized = ContributionMergeValidator.validate(List.of(date), ADMITTED).getFirst();
+        assertEquals("timeline", normalized.directionKey());
+        assertEquals("案例正文", normalized.diff().getFirst().field());
+        assertEquals(CommunityRedactor.display(ADMITTED.text()), normalized.diff().getFirst().before());
+        var addition = new ContributionMergeModel.Draft("FACT", "CASE", "timeline", "案例增加时间：当日晚上。", List.of(),
+                List.of(new CommunityViews.DiffView("时间", null, "当日晚上")), "补充时间", List.of());
+        assertEquals(1, ContributionMergeValidator.validate(List.of(addition), ADMITTED).size());
     }
 }

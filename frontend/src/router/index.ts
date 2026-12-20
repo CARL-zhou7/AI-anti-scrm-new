@@ -57,7 +57,7 @@ const router = createRouter({
     { path: '/cases/new', component: SubmitCaseView, meta: { title: '提交真实案例', role: 'USER', depth: 1 } },
     { path: '/cases/:id', component: CaseDetailView, meta: { title: '投稿详情', role: 'USER', depth: 1 } },
     { path: '/cases/:id/revise', component: ReviseCaseView, meta: { title: '修订案例', role: 'USER', depth: 2 } },
-    { path: '/community', component: CommunityView, meta: { volunteer: true, title: '社区评议', role: 'USER' } },
+    { path: '/community', component: CommunityView, meta: { volunteer: true, title: '志愿者社区', role: 'USER' } },
     { path: '/community/cases/:id', component: CommunityDetailView, meta: { volunteer: true, title: '社区案例', role: 'USER', depth: 1 } },
     { path: '/admin', component: AdminHomeView, meta: { title: '管理后台', role: 'ADMIN' } },
     { path: '/admin/users', component: AdminUsersView, meta: { title: '志愿者资格', role: 'ADMIN' } },

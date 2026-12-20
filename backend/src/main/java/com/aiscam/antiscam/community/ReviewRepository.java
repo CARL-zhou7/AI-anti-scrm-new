@@ -189,6 +189,14 @@ public class ReviewRepository {
                 """, now, objectKey);
     }
 
+    public void supersedeContribution(long contribution, Instant now) {
+        jdbc.update("""
+                UPDATE review_item r JOIN material_proposal p ON p.id=r.proposal_id
+                SET r.status='SUPERSEDED',r.closed_at=?,r.row_version=r.row_version+1
+                WHERE p.source_contribution_id=? AND r.status='OPEN'
+                """, now, contribution);
+    }
+
     public int nextRevision(long caseVersionId, String kind, String directionKey) {
         Integer max = jdbc.queryForObject("""
                 SELECT COALESCE(MAX(revision), 0) FROM material_proposal
@@ -236,23 +244,22 @@ public class ReviewRepository {
      */
     public long insertAdmissionFactReview(long caseVersionId, long createdBy, String text,
                                           List<CommunityViews.Source> sources, boolean unsourced, Instant now) {
-        String excerpt = text.length() <= 600 ? text : text.substring(0, 600);
-        String effect = "通过后作为本案例的固定事实版本；不发布素材、不改公共画像"
+        String effect = "通过后作为主分支的创作基础"
                 + (unsourced ? "。无来源案例保留“无来源”标记，不视为已核实事实，也不自动用于实时来电判断" : "");
         var fact = new ContributionMergeModel.Draft("FACT", "CASE", "fact", text, sources,
-                List.of(new CommunityViews.DiffView("事实归纳", null, excerpt)), effect, List.of());
+                List.of(), effect, List.of());
         String objectKey = "case_version:" + caseVersionId + "|FACT|fact";
         int revision = nextRevision(caseVersionId, "FACT", "fact");
         supersedeOpen(objectKey, now);
         long proposalId = insertProposal(caseVersionId, createdBy, null, fact, revision, "FROZEN", now);
         return insertReview(caseVersionId, proposalId, objectKey,
                 ContributionMergeApplier.frozenHash(objectKey, revision, fact), fact, revision, unsourced, now,
-                now.plus(Duration.ofHours(24)));
+                now.plus(Duration.ofHours(24)), 80);
     }
 
     public long insertReview(long caseVersionId, long proposalId, String objectKey, String frozenHash,
                              ContributionMergeModel.Draft draft, int revision, boolean unsourced, Instant now,
-                             Instant eligibleAt) {
+                             Instant eligibleAt, int minPercent) {
         KeyHolder key = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
@@ -260,7 +267,7 @@ public class ReviewRepository {
                         frozen_hash, evidence_json, applicable_modes_json, diff_json, effect, scope, status, opened_at,
                         eligible_at, closed_at, min_voters, min_percent, row_version, unsourced, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), ?, ?, 'OPEN',
-                        ?, ?, NULL, 3, 80, 0, ?, ?)
+                        ?, ?, NULL, 3, ?, 0, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setLong(1, caseVersionId);
             ps.setLong(2, proposalId);
@@ -277,8 +284,9 @@ public class ReviewRepository {
             ps.setString(12, draft.scope());
             ps.setObject(13, now);
             ps.setObject(14, eligibleAt);
-            ps.setBoolean(15, unsourced);
-            ps.setObject(16, now);
+            ps.setInt(15, minPercent);
+            ps.setBoolean(16, unsourced);
+            ps.setObject(17, now);
             return ps;
         }, key);
         return key.getKey().longValue();
@@ -322,6 +330,9 @@ public class ReviewRepository {
                 JOIN (SELECT review_id, COUNT(*) AS valid FROM review_vote
                       WHERE invalidated_at IS NULL GROUP BY review_id) v ON v.review_id = r.id
                 WHERE r.status = 'OPEN' AND r.eligible_at <= ? AND v.valid >= r.min_voters
+                  AND NOT EXISTS (SELECT 1 FROM community_review_binding w JOIN community_branch b ON b.id=w.branch_id
+                                  WHERE w.review_id=r.id AND w.action='AMEND' AND b.status<>'ACTIVE'
+                                    AND w.revalidates_review_id IS NULL)
                 ORDER BY r.eligible_at, r.id LIMIT ?
                 """, (rs, n) -> rs.getLong(1), now, limit);
     }

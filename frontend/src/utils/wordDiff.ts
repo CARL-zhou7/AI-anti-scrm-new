@@ -19,12 +19,22 @@ function same(a: string, b: string): boolean {
  * 超长文本退化为整段对照，避免浏览器卡顿。
  */
 export function wordDiff(before: string | null | undefined, after: string | null | undefined): DiffSegment[] {
-  const left = tokenize(before ?? '')
-  const right = tokenize(after ?? '')
+  const originalLeft = tokenize(before ?? '')
+  const originalRight = tokenize(after ?? '')
+  let prefix = 0, suffix = 0
+  while (prefix < originalLeft.length && prefix < originalRight.length && same(originalLeft[prefix], originalRight[prefix])) prefix++
+  while (suffix < originalLeft.length - prefix && suffix < originalRight.length - prefix
+    && same(originalLeft[originalLeft.length - suffix - 1], originalRight[originalRight.length - suffix - 1])) suffix++
+  const prefixText = originalLeft.slice(0, prefix).join('')
+  const suffixText = suffix ? originalLeft.slice(-suffix).join('') : ''
+  const left = originalLeft.slice(prefix, originalLeft.length - suffix)
+  const right = originalRight.slice(prefix, originalRight.length - suffix)
   if (left.length + right.length > MAX_TOKENS) {
     return [
-      ...(before ? [{ type: 'del' as const, text: before }] : []),
-      ...(after ? [{ type: 'ins' as const, text: after }] : []),
+      ...(prefixText ? [{ type: 'same' as const, text: prefixText }] : []),
+      ...(left.length ? [{ type: 'del' as const, text: left.join('') }] : []),
+      ...(right.length ? [{ type: 'ins' as const, text: right.join('') }] : []),
+      ...(suffixText ? [{ type: 'same' as const, text: suffixText }] : []),
     ]
   }
   const rows = left.length + 1, columns = right.length + 1
@@ -42,6 +52,7 @@ export function wordDiff(before: string | null | undefined, after: string | null
     if (last && last.type === type) last.text += text
     else segments.push({ type, text })
   }
+  if (prefixText) push('same', prefixText)
   let i = 0, j = 0
   while (i < left.length && j < right.length) {
     if (same(left[i], right[j])) { push('same', left[i]); i += 1; j += 1 }
@@ -50,6 +61,7 @@ export function wordDiff(before: string | null | undefined, after: string | null
   }
   while (i < left.length) { push('del', left[i]); i += 1 }
   while (j < right.length) { push('ins', right[j]); j += 1 }
+  if (suffixText) push('same', suffixText)
   return segments
 }
 
@@ -62,19 +74,27 @@ export function condenseSegments(segments: DiffSegment[], context = 14): DiffSeg
     consumed += segment.text.length
   }
   const merged: DiffSegment[] = []
+  const appendSame = (text: string) => {
+    if (!text) return
+    const last = merged[merged.length - 1]
+    if (last?.type === 'same') {
+      if (text !== '…' || !last.text.endsWith('…')) last.text += text
+    } else merged.push({ type: 'same', text })
+  }
   let offset = 0
   for (const segment of segments) {
     const start = offset, end = offset + segment.text.length
     offset = end
     if (segment.type !== 'same') { merged.push({ ...segment }); continue }
-    if (ranges.some(([from, to]) => end > from && start < to)) {
-      merged.push({ ...segment })
-      continue
+    let cursor = start
+    for (const [from, to] of ranges) {
+      const left = Math.max(start, from, cursor), right = Math.min(end, to)
+      if (right <= left) continue
+      if (left > cursor) appendSame('…')
+      appendSame(segment.text.slice(left - start, right - start))
+      cursor = right
     }
-    const last = merged[merged.length - 1]
-    if (last && last.type === 'same' && last.text.endsWith('…')) continue
-    if (last && last.type === 'same') last.text += '…'
-    else merged.push({ type: 'same', text: '…' })
+    if (cursor < end) appendSame('…')
   }
   return merged
 }

@@ -54,6 +54,12 @@ public class CommunityRepository {
 
     public record Receipt(byte[] hash, String resultRef) {}
 
+    public record ContributionHistoryRow(long id, long authorId, long versionId, String body, String status,
+                                         String jobStatus, String errorCode, List<String> reviewIds, Instant createdAt) {}
+
+    public record PendingContributionRow(ContributionRow contribution, String authorName, String category,
+                                         String caseText, List<CommunityViews.Source> sources, String jobStatus) {}
+
     public record MetricRow(long topicId, long versionId, String category, Instant admittedAt, int voters7d,
                             int comments7d, int supplements7d, int likeCount7d, Instant lastDiscussionAt) {}
 
@@ -210,6 +216,10 @@ public class CommunityRepository {
     }
 
     public List<AdmittedCase> feed(String category, Instant before, long beforeId, int size) {
+        return feed(category, null, "ALL", 0, before, beforeId, size);
+    }
+
+    public List<AdmittedCase> feed(String category, String search, String filter, long viewer, Instant before, long beforeId, int size) {
         List<Object> args = new ArrayList<>();
         StringBuilder sql = new StringBuilder("""
                 SELECT cc.id, cc.topic_id, cc.source_version_id, cc.author_id, cc.category, cc.redacted_text,
@@ -219,6 +229,36 @@ public class CommunityRepository {
         if (category != null) {
             sql.append(" AND cc.category = ?");
             args.add(category);
+        }
+        if (search != null && !search.isBlank()) {
+            sql.append("""
+                     AND (LOCATE(?, COALESCE(cc.approved_title,cc.category))>0
+                        OR LOCATE(?, COALESCE((SELECT r.text FROM community_branch b JOIN community_revision r
+                            ON r.id=b.head_revision_id WHERE b.main_topic_id=cc.topic_id), cc.redacted_text))>0)
+                    """);
+            args.add(search);
+            args.add(search);
+        }
+        switch (filter) {
+            case "NEEDS_WORK" -> sql.append(" AND (cc.unsourced=1 OR cc.stars<4)");
+            case "TO_VOTE" -> {
+                sql.append("""
+                         AND EXISTS (SELECT 1 FROM review_item r WHERE r.case_version_id=cc.source_version_id
+                           AND r.status='OPEN' AND NOT EXISTS(SELECT 1 FROM review_vote v
+                               WHERE v.review_id=r.id AND v.voter_id=?))
+                        """);
+                args.add(viewer);
+            }
+            case "PARTICIPATED" -> {
+                sql.append("""
+                         AND (cc.author_id=? OR EXISTS (SELECT 1 FROM community_contribution c WHERE c.topic_id=cc.topic_id AND c.author_id=?)
+                           OR EXISTS (SELECT 1 FROM community_comment c WHERE c.topic_id=cc.topic_id AND c.author_id=?)
+                           OR EXISTS (SELECT 1 FROM review_vote v JOIN review_item r ON r.id=v.review_id
+                               WHERE r.case_version_id=cc.source_version_id AND v.voter_id=? AND v.invalidated_at IS NULL))
+                        """);
+                for (int i=0; i<4; i++) args.add(viewer);
+            }
+            default -> { }
         }
         if (before != null) {
             sql.append(" AND (cc.admitted_at < ? OR (cc.admitted_at = ? AND cc.id < ?))");
@@ -234,18 +274,79 @@ public class CommunityRepository {
                 sources(rs.getString("redacted_sources")), instant(rs, "admitted_at")), args.toArray());
     }
 
+    public CommunityViews.CardStats cardStats(long topic, long version) {
+        return jdbc.queryForObject("""
+                SELECT cc.approved_title,
+                    (SELECT COUNT(*) FROM (SELECT author_id AS user_id FROM community_comment WHERE topic_id=? AND status='VISIBLE'
+                        UNION SELECT author_id FROM community_contribution WHERE topic_id=? AND status='SUCCEEDED'
+                        UNION SELECT v.voter_id FROM review_vote v JOIN review_item i ON i.id=v.review_id
+                            WHERE i.case_version_id=? AND v.invalidated_at IS NULL) members) participants,
+                    (SELECT COUNT(*) FROM community_comment WHERE topic_id=? AND status='VISIBLE') comments,
+                    (SELECT COUNT(*) FROM community_contribution WHERE topic_id=? AND status='SUCCEEDED') proposals,
+                    (SELECT COUNT(*) FROM community_branch WHERE topic_id=? AND parent_revision_id IS NOT NULL) branches,
+                    (SELECT COUNT(*) FROM community_branch b JOIN community_revision r ON r.branch_id=b.id
+                         JOIN community_review_binding w ON w.review_id=r.review_id
+                         WHERE b.topic_id=? AND b.status='ACTIVE' AND w.application_status='APPLIED'
+                         AND JSON_LENGTH(r.modes_json)>0) adaptations,
+                    COALESCE((SELECT MAX(r.created_at) FROM community_revision r JOIN community_branch b ON b.id=r.branch_id
+                         WHERE b.topic_id=?), cc.admitted_at) updated_at
+                FROM community_case cc WHERE cc.topic_id=?
+                """, (rs,n) -> new CommunityViews.CardStats(rs.getString("approved_title"), rs.getInt("participants"),
+                rs.getInt("comments"), rs.getInt("proposals"), rs.getInt("branches"), rs.getInt("adaptations"),
+                instant(rs,"updated_at")), topic,topic,version,topic,topic,topic,topic,topic,topic);
+    }
+
+    public List<CommunityViews.AdminEntry> adminRecords(String section, int limit) {
+        String query = switch (section) {
+            case "cases" -> """
+                    SELECT c.topic_id AS id,c.topic_id,COALESCE(c.approved_title,c.category) title,
+                        c.status,c.redacted_text detail,c.admitted_at at
+                    FROM community_case c
+                    """;
+            case "proposals" -> """
+                    SELECT p.id,p.topic_id,COALESCE(m.metadata_json->>'$.title',CONCAT('提议 #',p.id)) title,
+                        p.status,CONCAT(u.username,'（',u.id,'）\n',p.body,'\n',COALESCE(a.reason,'')) detail,p.created_at at
+                    FROM community_contribution p JOIN sys_user u ON u.id=p.author_id
+                    LEFT JOIN community_contribution_context m ON m.contribution_id=p.id
+                    LEFT JOIN community_contribution_assessment a ON a.contribution_id=p.id
+                    """;
+            case "reviews" -> """
+                    SELECT r.id,c.topic_id,CONCAT(COALESCE(w.action,r.kind),' · ',r.min_percent,'%') title,
+                        r.status,CONCAT(r.effect,'\n',COALESCE(w.application_status,''),'\n',
+                        COALESCE(ctx.candidate_text,'')) detail,r.opened_at at FROM review_item r
+                    JOIN community_case c ON c.source_version_id=r.case_version_id
+                    LEFT JOIN community_review_binding w ON w.review_id=r.id
+                    LEFT JOIN community_review_context ctx ON ctx.review_id=r.id
+                    """;
+            case "branches" -> """
+                    SELECT b.id,b.topic_id,b.name title,b.status,
+                        CONCAT(b.reason,'\n父版本：',COALESCE(b.parent_revision_id,'—'),' · 当前版本：',
+                            COALESCE(b.head_revision_id,'—')) detail,b.created_at at FROM community_branch b
+                    """;
+            default -> throw new IllegalArgumentException("Unknown community section");
+        };
+        return jdbc.query("SELECT * FROM ("+query+") records ORDER BY at DESC,id DESC LIMIT ?",
+                (rs,n) -> new CommunityViews.AdminEntry(rs.getString("id"),rs.getString("topic_id"),
+                        rs.getString("title"),rs.getString("status"),rs.getString("detail"),instant(rs,"at")), limit);
+    }
+
     public long insertComment(long topicId, long authorId, String body, String status, Instant now) {
+        return insertComment(topicId, authorId, body, status, now, null);
+    }
+
+    public long insertComment(long topicId, long authorId, String body, String status, Instant now, Long proposal) {
         KeyHolder key = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
-                    INSERT INTO community_comment (topic_id, author_id, body, status, created_at)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO community_comment (topic_id, author_id, body, status, created_at, contribution_id)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setLong(1, topicId);
             ps.setLong(2, authorId);
             ps.setString(3, body);
             ps.setString(4, status);
             ps.setObject(5, now);
+            ps.setObject(6, proposal);
             return ps;
         }, key);
         return key.getKey().longValue();
@@ -261,21 +362,25 @@ public class CommunityRepository {
 
     /** Discussion tab order: newest first, paged backwards with a (createdAt, id) before-cursor. */
     public List<CommentRow> comments(long topicId, Instant before, long beforeId, int size) {
+        return comments(topicId, before, beforeId, size, null);
+    }
+
+    public List<CommentRow> comments(long topicId, Instant before, long beforeId, int size, Long proposal) {
         if (before == null) {
             return jdbc.query("""
                     SELECT id, topic_id, author_id, body, status, created_at FROM community_comment
-                    WHERE topic_id = ? AND status <> 'HIDDEN' ORDER BY created_at DESC, id DESC LIMIT ?
+                    WHERE topic_id = ? AND contribution_id <=> ? AND status <> 'HIDDEN' ORDER BY created_at DESC, id DESC LIMIT ?
                     """, (rs, n) -> new CommentRow(rs.getLong("id"), rs.getLong("topic_id"),
                     rs.getLong("author_id"), rs.getString("body"), rs.getString("status"),
-                    instant(rs, "created_at")), topicId, size);
+                    instant(rs, "created_at")), topicId, proposal, size);
         }
         return jdbc.query("""
                 SELECT id, topic_id, author_id, body, status, created_at FROM community_comment
-                WHERE topic_id = ? AND status <> 'HIDDEN' AND (created_at < ? OR (created_at = ? AND id < ?))
+                WHERE topic_id = ? AND contribution_id <=> ? AND status <> 'HIDDEN' AND (created_at < ? OR (created_at = ? AND id < ?))
                 ORDER BY created_at DESC, id DESC LIMIT ?
                 """, (rs, n) -> new CommentRow(rs.getLong("id"), rs.getLong("topic_id"),
                 rs.getLong("author_id"), rs.getString("body"), rs.getString("status"),
-                instant(rs, "created_at")), topicId, before, before, beforeId, size);
+                instant(rs, "created_at")), topicId, proposal, before, before, beforeId, size);
     }
 
     /** Visible-comment total for the case home, independent of the current discussion page. */
@@ -355,11 +460,47 @@ public class CommunityRepository {
                 (rs, n) -> rs.getLong(1), sourceCommentId).stream().findFirst().flatMap(this::contribution);
     }
 
+    public List<ContributionHistoryRow> contributions(long topicId, Instant before, long beforeId, int size) {
+        List<Object> args = new ArrayList<>();
+        args.add(topicId);
+        String sql = """
+                SELECT c.id, c.author_id, c.case_version_id, c.body, c.status, c.error_code, c.created_at,
+                       j.status AS job_status,
+                       (SELECT JSON_ARRAYAGG(CAST(r.id AS CHAR)) FROM material_proposal p
+                        JOIN review_item r ON r.proposal_id = p.id AND r.case_version_id = c.case_version_id
+                        WHERE p.source_contribution_id = c.id) AS review_ids
+                FROM community_contribution c LEFT JOIN domain_job j ON j.id = c.job_id
+                WHERE c.topic_id = ?
+                """;
+        if (before != null) {
+            sql += " AND (c.created_at < ? OR (c.created_at = ? AND c.id < ?))";
+            args.add(before);
+            args.add(before);
+            args.add(beforeId);
+        }
+        sql += " ORDER BY c.created_at DESC, c.id DESC LIMIT ?";
+        args.add(size);
+        return jdbc.query(sql, (rs, n) -> new ContributionHistoryRow(rs.getLong("id"), rs.getLong("author_id"),
+                rs.getLong("case_version_id"), rs.getString("body"), rs.getString("status"),
+                rs.getString("job_status"), rs.getString("error_code"),
+                rs.getString("review_ids") == null ? List.of() : readRefs(rs.getString("review_ids")),
+                instant(rs, "created_at")), args.toArray());
+    }
+
     public void updateContribution(long id, String status, String errorCode, Long jobId, Instant now) {
         jdbc.update("""
                 UPDATE community_contribution SET status = ?, error_code = ?, job_id = COALESCE(?, job_id),
                     updated_at = ? WHERE id = ?
                 """, status, errorCode, jobId, now, id);
+    }
+
+    public ContributionHistoryRow contributionDetails(long id) {
+        return jdbc.queryForObject("""
+                SELECT c.*,j.status AS job_status FROM community_contribution c
+                LEFT JOIN domain_job j ON j.id=c.job_id WHERE c.id=?
+                """, (rs,n) -> new ContributionHistoryRow(rs.getLong("id"), rs.getLong("author_id"),
+                rs.getLong("case_version_id"), rs.getString("body"), rs.getString("status"),
+                rs.getString("job_status"), rs.getString("error_code"), List.of(), instant(rs,"created_at")), id);
     }
 
     public Optional<Receipt> receipt(String actorScope, String operation, String requestKey) {
@@ -419,16 +560,19 @@ public class CommunityRepository {
                   (SELECT COUNT(DISTINCT mp.source_contribution_id) FROM material_proposal mp
                       WHERE mp.case_version_id = cc.source_version_id AND mp.status = 'ACCEPTED'
                         AND mp.source_contribution_id IS NOT NULL
-                        AND mp.created_at BETWEEN ? AND ?) AS supplements_7d,
+                        AND EXISTS (SELECT 1 FROM review_item item JOIN review_decision d ON d.review_id=item.id
+                            LEFT JOIN community_review_binding w ON w.review_id=item.id
+                            LEFT JOIN community_branch b ON b.id=COALESCE(w.draft_branch_id,w.branch_id)
+                            WHERE item.proposal_id=mp.id AND d.decided_at BETWEEN ? AND ?
+                              AND (w.review_id IS NULL OR (w.action='AMEND' AND w.application_status='APPLIED'
+                                    AND b.status='ACTIVE')))) AS supplements_7d,
                   (SELECT COUNT(*) FROM community_like cl
                       WHERE cl.topic_id = cc.topic_id AND cl.created_at BETWEEN ? AND ?) AS likes_7d,
                   (SELECT MAX(cm2.created_at) FROM community_comment cm2
                       WHERE cm2.topic_id = cc.topic_id AND cm2.status = 'VISIBLE') AS last_discussion_at
                 FROM community_case cc
                 WHERE cc.status = 'VISIBLE'
-                  AND EXISTS (SELECT 1 FROM review_decision rd JOIN review_item r ON r.id = rd.review_id
-                              WHERE r.case_version_id = cc.source_version_id AND r.kind = 'FACT'
-                                AND rd.decision = 'PASS')
+                  AND EXISTS (SELECT 1 FROM community_branch b WHERE b.main_topic_id=cc.topic_id AND b.status='ACTIVE')
                 """, (rs, n) -> new MetricRow(rs.getLong("topic_id"), rs.getLong("source_version_id"),
                 rs.getString("category"), instant(rs, "admitted_at"),
                 rs.getInt("voters_7d"), rs.getInt("comments_7d"), rs.getInt("supplements_7d"),
@@ -440,15 +584,39 @@ public class CommunityRepository {
      * Contributions whose AI merge job gave up, plus contributions whose input could not be proven safe and were
      * therefore never sent to the model: both stay traceable for an admin without exposing the original text.
      */
-    public List<ContributionRow> pendingContributions(int size) {
+    public List<PendingContributionRow> pendingContributions(int size) {
         return jdbc.query("""
                 SELECT cc.id, cc.topic_id, cc.case_version_id, cc.base_version_id, cc.author_id, cc.body,
                        cc.source_refs, cc.source_comment_id, cc.status, cc.job_id, cc.error_code,
-                       cc.created_at, cc.updated_at
+                       cc.created_at, cc.updated_at, u.username AS author_name, t.category,
+                       COALESCE(rev.text,c.redacted_text) AS case_text, c.redacted_sources AS case_sources, j.status AS job_status
                 FROM community_contribution cc LEFT JOIN domain_job j ON j.id = cc.job_id
-                WHERE cc.status <> 'SUCCEEDED' AND (j.status = 'FAILED' OR cc.job_id IS NULL OR j.id IS NULL)
-                ORDER BY cc.updated_at DESC LIMIT ?
-                """, this::contributionRow, size);
+                JOIN sys_user u ON u.id = cc.author_id
+                JOIN case_topic t ON t.id = cc.topic_id
+                LEFT JOIN community_case c ON c.source_version_id = cc.case_version_id
+                LEFT JOIN community_contribution_context ctx ON ctx.contribution_id=cc.id
+                LEFT JOIN community_revision rev ON rev.id=ctx.base_revision_id
+                WHERE cc.status <> 'SUCCEEDED' AND (j.status = 'FAILED' OR cc.job_id IS NULL OR j.id IS NULL
+                    OR cc.error_code='CONTENT_REVIEW_REQUIRED')
+                ORDER BY cc.updated_at DESC, cc.id DESC LIMIT ?
+                """, (rs, n) -> new PendingContributionRow(contributionRow(rs, n), rs.getString("author_name"),
+                rs.getString("category"), rs.getString("case_text"), rs.getString("case_sources") == null
+                        ? List.of() : sources(rs.getString("case_sources")), rs.getString("job_status")), size);
+    }
+
+    public String processingNote(long contributionId) {
+        return jdbc.query("SELECT reason FROM community_contribution_assessment WHERE contribution_id=?",
+                (rs,n) -> CommunityRedactor.display(rs.getString(1)), contributionId).stream().findFirst().orElse(null);
+    }
+
+    public CommunityViews.PublicationView publicationView(long versionId) {
+        return jdbc.query("""
+                SELECT r.review_id,r.text,r.created_at FROM community_case c
+                JOIN community_branch b ON b.main_topic_id=c.topic_id AND b.status='ACTIVE'
+                JOIN community_revision r ON r.id=b.head_revision_id
+                WHERE c.source_version_id=? AND r.text<>c.redacted_text
+                """, (rs,n) -> new CommunityViews.PublicationView(rs.getString(1), CommunityRedactor.display(rs.getString(2)),
+                rs.getTimestamp(3).toInstant()), versionId).stream().findFirst().orElse(null);
     }
 
     public boolean reopenJob(long jobId, Instant now) {
@@ -457,6 +625,35 @@ public class CommunityRepository {
                     lease_generation = lease_generation + 1, updated_at = ?
                 WHERE id = ? AND status = 'FAILED'
                 """, now, now, jobId) == 1;
+    }
+
+    public boolean isAdmin(long userId, String username) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM sys_user WHERE id=? AND username=? AND role='ADMIN')",
+                Boolean.class, userId, username));
+    }
+
+    public void lockContribution(long contributionId) {
+        jdbc.queryForList("SELECT id FROM community_contribution WHERE id=? FOR UPDATE", contributionId);
+    }
+
+    public boolean releaseModeration(long contributionId, long jobId, long actor, String reason, Instant now) {
+        int changed = jdbc.update("""
+                UPDATE domain_job SET status='QUEUED',run_after=?,last_error_code=NULL,attempts=0,
+                lease_generation=lease_generation+1,updated_at=? WHERE id=? AND status='SUCCEEDED'
+                """, now, now, jobId);
+        if (changed != 1) return false;
+        jdbc.update("""
+                UPDATE community_contribution_assessment SET code='CONTENT_APPROVED',reason=?,
+                moderation_approved_by=?,moderation_reviewed_at=? WHERE contribution_id=?
+                """, reason, actor, now, contributionId);
+        updateContribution(contributionId,"QUEUED",null,null,now);
+        return true;
+    }
+
+    public void rejectModeration(long contributionId, String reason, Instant now) {
+        jdbc.update("UPDATE community_contribution_assessment SET code='CONTENT_REJECTED',reason=?,moderation_reviewed_at=? WHERE contribution_id=?",
+                reason, now, contributionId);
+        updateContribution(contributionId,"FAILED","CONTENT_REJECTED",null,now);
     }
 
     private ContributionRow contributionRow(ResultSet rs, int n) throws SQLException {

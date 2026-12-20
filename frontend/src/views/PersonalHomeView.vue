@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { Activity } from '../api/cases'
+import { communityCaseLabel } from '../api/community'
 import { personalHomeApi, type TrashItem } from '../api/personalHome'
 import { newRequestKey } from '../api/video'
 import MembershipIndicator from '../components/MembershipIndicator.vue'
@@ -17,8 +18,9 @@ const categories = [
   { kind: 'FOOTPRINT', label: '足迹', empty: '暂无足迹' },
   { kind: 'TRASH', label: '回收站', empty: '暂无可恢复项目' },
   { kind: 'SUBMISSION', label: '本人投稿', empty: '暂无本人投稿' },
-  { kind: 'CONTRIBUTION', label: '本人补充', empty: '社区补充尚未开放。' },
-  { kind: 'REVIEW', label: '本人评议', empty: '社区评议尚未开放。' },
+  { kind: 'CONTRIBUTION', label: '我的提议', empty: '暂无本人提议。' },
+  { kind: 'REVIEW', label: '我的投票', empty: '暂无本人投票。' },
+  { kind: 'BRANCH', label: '参与分支', empty: '暂无参与分支。' },
 ] as const
 
 const route = useRoute()
@@ -69,12 +71,15 @@ watch([category, () => auth.account?.id], () => {
   busy.value = false
   restoreKeys.clear()
   loading.value = false
-  if (auth.account && !['WATCH', 'CONTRIBUTION', 'REVIEW'].includes(category.value.kind)) void load()
+  if (auth.account && category.value.kind !== 'WATCH') void load()
 }, { immediate: true })
 onUnmounted(() => { request++ })
 
 function destination(item: Activity) {
   if (item.kind === 'SUBMISSION') return `/cases/${item.targetId}`
+  if (item.topicId) return { path: `/community/cases/${item.topicId}`, query: {
+    [item.kind === 'REVIEW' ? 'review' : item.kind === 'BRANCH' ? 'branch' : 'proposal']: item.targetId,
+  } }
   if (item.mode === 'REVERSE') return item.status === 'RUNNING'
     ? { path: '/simulation', query: { reverseSession: item.targetId } }
     : `/simulations/${item.targetId}/report`
@@ -143,7 +148,11 @@ async function change(action: () => Promise<unknown>) {
       <p v-if="!loading && !error && !items.length && !trash.length" data-testid="activity-empty">{{ category.empty }}</p>
       <ul v-if="items.length" class="personal-activity">
         <li v-for="item in items" :key="`${item.mode ?? 'video'}:${item.targetId}`">
-          <RouterLink :to="destination(item)">{{ item.title }}</RouterLink>
+          <div v-if="item.topicId && (item.kind === 'CONTRIBUTION' || item.kind === 'BRANCH')" class="activity-case">
+            <RouterLink :to="destination(item)">{{ item.title }}</RouterLink>
+            <small>所属案例：{{ communityCaseLabel(item) }}</small>
+          </div>
+          <RouterLink v-else :to="destination(item)">{{ item.title }}</RouterLink>
           <small v-if="category.kind === 'FOOTPRINT'">{{ item.mode ? '观看详情' : '视频详情' }}</small>
           <time :datetime="item.at">{{ formatShanghai(item.at) }}</time>
           <button v-if="item.mode === 'REVERSE' && item.status !== 'RUNNING'" class="button button-light"
@@ -170,5 +179,7 @@ async function change(action: () => Promise<unknown>) {
 .personal-categories { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
 .personal-activity { list-style:none; margin:0 0 12px; padding:0; }
 .personal-activity li { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 16px; padding:12px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.activity-case { display:grid; gap:4px; min-width:0; }
+.activity-case small { color:var(--muted); }
 .personal-activity time { color:var(--muted); font-size:14px; }
 </style>
