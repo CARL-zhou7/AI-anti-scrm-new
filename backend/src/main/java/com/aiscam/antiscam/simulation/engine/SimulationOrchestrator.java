@@ -13,6 +13,7 @@ import com.aiscam.antiscam.simulation.domain.*;
 import com.aiscam.antiscam.simulation.rules.DeadlineCalculator;
 import com.aiscam.antiscam.simulation.rules.OutcomeRules;
 import com.aiscam.antiscam.simulation.service.EvidenceJson;
+import com.aiscam.antiscam.simulation.service.ReverseEducation;
 import com.aiscam.antiscam.simulation.service.SimulationTransitions;
 import com.aiscam.antiscam.simulation.snapshot.ConfigurationSnapshots;
 import com.aiscam.antiscam.sse.SimulationEventHub;
@@ -721,9 +722,8 @@ public class SimulationOrchestrator implements SimulationSignals {
 
     private ValidatedJudgement reverseNarration(Live live, int roundNo) {
         var round = rounds.findBySessionIdAndRoundNo(live.id, roundNo).orElseThrow();
-        String reply = messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.VICTIM).orElseThrow().getContent();
-        String lesson = com.aiscam.antiscam.simulation.service.ReverseEducation.lesson(roundNo, round.getReverseEnding(), reply);
-        String observation = com.aiscam.antiscam.simulation.service.ReverseEducation.observation(live.scene.scenarioCode());
+        String lesson = ReverseEducation.lesson(roundNo, round.getReverseEnding());
+        String observation = ReverseEducation.observation(live.scene.scenarioCode());
         var judgement = new com.aiscam.antiscam.agent.AgentModels.NarratorJudgement("防范观察", lesson, observation,
                 "独立判断", 0, "模拟事实", false, false, false,
                 List.of(), null, null, false, null);
@@ -810,8 +810,11 @@ public class SimulationOrchestrator implements SimulationSignals {
         live.reverse = session.isReverse();
         if (live.reverse) {
             var code = live.scene.scenarioCode();
-            var publicScene = com.aiscam.antiscam.simulation.service.ReverseEducation.scenario("", code);
-            live.scene = new AgentScene(code, publicScene.name(), publicScene.description(), "", "",
+            var publicScene = ReverseEducation.scenario("", code);
+            var victim = snapshots.toConfigurationView(
+                    session.getScenarioSnapshot(), session.getScammerSnapshot(), session.getVictimSnapshot()).victim();
+            String profile = snapshots.write(ReverseEducation.victimContext(victim));
+            live.scene = new AgentScene(code, publicScene.name(), publicScene.description(), "", profile,
                     scammer.path("name").asText(), null, null, null, "", true,
                     templates.get(session.getEventPromptId()), true, true, true);
         }

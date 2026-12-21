@@ -450,8 +450,8 @@ onBeforeUnmount(() => {
   <div class="sim" :aria-busy="phase === 'loading'">
     <header class="sim-top" :inert="settingsOpen">
       <div class="sim-brand">
-        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 22s7-3 7-9V5l-7-3-7 3v8c0 6 7 9 7 9Z"/><path d="m9 12 2 2 4-4"/></svg></span>
-        <strong>知诈<small>AI 反诈情景推演</small></strong>
+        <span class="brand-mark" aria-hidden="true"><img :src="'/logo-192.png'" alt="" /></span>
+        <strong>知御<small>AI 反诈情景推演</small></strong>
         <span class="mode">{{ auth.account?.role === 'ADMIN' ? '管理员演示' : reverseId ? 'AI反向演绎' : '情景演绎' }}</span>
       </div>
       <button v-if="phase === 'running' && view.stage !== 'TERMINAL'" ref="settingsButton" class="settings" data-testid="settings-button" aria-label="设置（暂停演绎）" @click="openSettings">
@@ -489,7 +489,9 @@ onBeforeUnmount(() => {
             </div>
             <span v-if="view.stage === 'REVIEW' && intervention?.currentDraft" class="review-status">{{ regeneratingDraft ? '生成中' : orbEditing ? '编辑中' : '待确认' }}</span>
           </header>
-          <SimulationStage class="play-stage" :configuration="configuration" :view="view" @media-error="avatarFailed" />
+          <SimulationStage class="play-stage" :class="{ 'reverse-stage': reverseId }"
+            :configuration="configuration" :view="view" :previous-messages="reverseState?.reverse?.previousMessages"
+            @media-error="avatarFailed" />
           <p v-if="showWaiting && !reverseActive" class="waiting motion-pending motion-spotlight" role="status" data-testid="waiting-hint">{{ view.stage === 'DEADLINE' ? '已达到时长上限，正在确认结果…' : view.bubbles.VICTIM?.done ? (view.narration?.roundNo === view.roundNo ? '正在准备下一轮对话…' : '正在生成本轮解说…') : '对方正在组织语言…' }}</p>
           <NarrationPanel :reverse="!!reverseId" :narration="view.narration" :risk="view.risk" :awaiting-continue="view.stage === 'REVIEW' && !!intervention?.currentDraft"
             :disabled="orbBusy || !!regeneratingDraft || orbEditing || view.frozen"
@@ -497,6 +499,7 @@ onBeforeUnmount(() => {
             :error="orbError" @continue="orbAction('continue')" />
           <ReverseTurnPanel v-if="reverseId && reverseState && !interrupted" :session-id="reverseId"
             :account-id="auth.account?.id ?? ''" :victim="configuration.victim" :round-no="reverseState.currentRoundNo"
+            :scenario-code="configuration.scenario.code" :demo="reverseState.reverse?.demo"
             :version="reverseState.stateVersion" :active="reverseActive"
             :hint-delay-ms="reverseState.reverse?.hintDelayMs ?? null" @refresh="pollReverse" />
           <MagicOrbPanel v-if="intervention?.interventionMode === 'ADMIN_TEST' && view.stage !== 'TERMINAL'" :draft="intervention.currentDraft" :busy="orbBusy || !!regeneratingDraft || view.frozen" :regenerating="!!regeneratingDraft" :show-pending="auth.account?.role === 'ADMIN'" :error="orbError" :pending-records="pendingRecords" :pending-loading="pendingLoading"

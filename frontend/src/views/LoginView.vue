@@ -33,11 +33,11 @@ async function submit() {
 <template>
   <div class="auth-layout">
     <section class="auth-story">
-      <span class="eyebrow">知诈情景演播室</span>
+      <span class="eyebrow">知御情景演播室</span>
       <h2>话术在推进，<br>风险有迹可循</h2>
       <p>在模拟对话中识别试探、诱导与施压。</p>
     </section>
-    <section class="auth-form-panel" aria-labelledby="login-heading"><div class="form-heading"><h1 id="login-heading">登录知诈</h1><p>普通用户和管理员共用此入口。</p></div>
+    <section class="auth-form-panel" aria-labelledby="login-heading"><div class="form-heading"><h1 id="login-heading">登录知御</h1><p>普通用户和管理员共用此入口。</p></div>
       <p v-if="route.query.registered === '1'" class="success-message" role="status">注册成功，请使用新账号登录。</p>
       <p v-if="auth.bootstrapError" class="error-message" role="alert">{{ auth.bootstrapError }} <button class="text-button" @click="reconnect">重新连接</button></p>
       <form @submit.prevent="submit" :aria-busy="busy">

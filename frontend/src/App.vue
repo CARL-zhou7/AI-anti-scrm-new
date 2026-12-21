@@ -31,7 +31,7 @@ watch(() => currentRoute.value.path, () => main.value?.focus({ preventScroll: tr
           <component :is="Component" v-if="route.meta.public || auth.account?.role === route.meta.role" :key="route.path" />
         </Transition>
       </main>
-      <footer class="site-footer"><span>知诈 · 在情景中识别风险</span><span>AI反诈情景推演平台</span></footer>
+      <footer class="site-footer"><span>知御 · 在情景中识别风险</span><span>AI反诈情景推演平台</span></footer>
     </template>
     <Transition name="route-stage" @before-leave="el => el.setAttribute('inert', '')">
       <component :is="Component" v-if="route.meta.fullscreen" :key="route.path" />
