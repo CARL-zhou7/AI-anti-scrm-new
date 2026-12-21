@@ -3,6 +3,7 @@ import { ref, shallowRef } from 'vue'
 import { csrf } from '../api/csrf'
 import { apiUrl, ApiError } from '../api/http'
 import type { ChatFrame } from '../api/chat'
+import { newChatUuid } from '../utils/chatUuid'
 
 type Pending = { requestKey: string; dialogId: string; text: string; error?: string }
 
@@ -17,10 +18,12 @@ export const useChatConnection = defineStore('chat-connection', () => {
   let attempts = 0
   let lastPong = 0
   let epoch = 0
+  let chatPresence = false
 
   function stop() {
     epoch++
     owner = undefined
+    chatPresence = false
     clearTimeout(retry)
     clearInterval(heartbeat)
     const previous = socket
@@ -35,6 +38,17 @@ export const useChatConnection = defineStore('chat-connection', () => {
     if (socket?.readyState !== WebSocket.OPEN || status.value !== 'ready') return
     const { requestKey, dialogId, text } = entry
     socket.send(JSON.stringify({ type: 'message.send', requestKey, dialogId, text }))
+  }
+
+  function sendPresence(active: boolean) {
+    if (socket?.readyState !== WebSocket.OPEN || status.value !== 'ready') return
+    socket.send(JSON.stringify({ type: active ? 'presence.active' : 'presence.inactive' }))
+  }
+
+  function setPresence(active: boolean) {
+    if (chatPresence === active) return
+    chatPresence = active
+    sendPresence(active)
   }
 
   function schedule() {
@@ -68,10 +82,11 @@ export const useChatConnection = defineStore('chat-connection', () => {
           status.value = 'ready'
           attempts = 0
           lastPong = Date.now()
+          if (chatPresence) sendPresence(true)
           heartbeat = setInterval(() => {
             if (lastPong + 55_000 < Date.now()) next.close()
             else if (next.readyState === WebSocket.OPEN) {
-              next.send(JSON.stringify({ type: 'ping', nonce: crypto.randomUUID() }))
+              next.send(JSON.stringify({ type: 'ping', nonce: newChatUuid() }))
             }
           }, 25_000)
           pending.value.filter(entry => !entry.error).forEach(send)
@@ -109,7 +124,7 @@ export const useChatConnection = defineStore('chat-connection', () => {
   }
 
   function enqueue(dialogId: string, text: string) {
-    const entry = { dialogId, text, requestKey: crypto.randomUUID() }
+    const entry = { dialogId, text, requestKey: newChatUuid() }
     pending.value.push(entry)
     send(entry)
   }
@@ -123,5 +138,5 @@ export const useChatConnection = defineStore('chat-connection', () => {
     pending.value = pending.value.filter(entry => entry.requestKey !== requestKey)
   }
 
-  return { status, frame, pending, start, stop, enqueue, resend, discard }
+  return { status, frame, pending, start, stop, setPresence, enqueue, resend, discard }
 })

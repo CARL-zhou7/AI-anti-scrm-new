@@ -607,11 +607,12 @@ components:
     Friend:
       type: "object"
       additionalProperties: false
-      required: ["user","dialogId","requestNo"]
+      required: ["user","dialogId","requestNo","online"]
       properties:
         user: {"$ref":"#/components/schemas/User"}
         dialogId: {"$ref":"#/components/schemas/Id"}
         requestNo: {"$ref":"#/components/schemas/Id"}
+        online: {"type":"boolean","description":"对方当前是否在聊天页在线"}
     FriendPage:
       type: "object"
       additionalProperties: false
@@ -623,13 +624,14 @@ components:
     Dialog:
       type: "object"
       additionalProperties: false
-      required: ["dialogId","peer","active","lastSeq","readSeq","unreadCount"]
+      required: ["dialogId","peer","active","lastSeq","readSeq","peerReadSeq","unreadCount"]
       properties:
         dialogId: {"$ref":"#/components/schemas/Id"}
         peer: {"$ref":"#/components/schemas/User"}
         active: {"type":"boolean"}
         lastSeq: {"$ref":"#/components/schemas/Seq"}
         readSeq: {"$ref":"#/components/schemas/Seq"}
+        peerReadSeq: {"$ref":"#/components/schemas/Seq"}
         unreadCount: {"type":"integer","minimum":0}
         lastVisible: {"$ref":"#/components/schemas/Message"}
     DialogPage:
@@ -1331,7 +1333,7 @@ components:
       required: ["type","nonce"]
       properties: {"type":{"type":"string","enum":["ping"]},"nonce":{"type":"string","minLength":1}}
     WsServer:
-      oneOf: [{"$ref":"#/components/schemas/WsReady"},{"$ref":"#/components/schemas/WsAck"},{"$ref":"#/components/schemas/WsCreated"},{"$ref":"#/components/schemas/WsVoicePlayed"},{"$ref":"#/components/schemas/WsDialog"},{"$ref":"#/components/schemas/WsContact"},{"$ref":"#/components/schemas/WsCall"},{"$ref":"#/components/schemas/WsSource"},{"$ref":"#/components/schemas/WsNotice"},{"$ref":"#/components/schemas/WsPong"},{"$ref":"#/components/schemas/WsError"}]
+      oneOf: [{"$ref":"#/components/schemas/WsReady"},{"$ref":"#/components/schemas/WsAck"},{"$ref":"#/components/schemas/WsCreated"},{"$ref":"#/components/schemas/WsVoicePlayed"},{"$ref":"#/components/schemas/WsDialog"},{"$ref":"#/components/schemas/WsRead"},{"$ref":"#/components/schemas/WsContact"},{"$ref":"#/components/schemas/WsCall"},{"$ref":"#/components/schemas/WsSource"},{"$ref":"#/components/schemas/WsNotice"},{"$ref":"#/components/schemas/WsPong"},{"$ref":"#/components/schemas/WsError"}]
     WsReady:
       type: "object"
       additionalProperties: false
@@ -1365,6 +1367,14 @@ components:
       additionalProperties: false
       required: ["type","dialogId"]
       properties: {"type":{"type":"string","enum":["dialog.changed"]},"dialogId":{"$ref":"#/components/schemas/Id"}}
+    WsRead:
+      type: "object"
+      additionalProperties: false
+      required: ["type","dialogId","readSeq"]
+      properties:
+        type: {"type":"string","const":"dialog.read"}
+        dialogId: {"$ref":"#/components/schemas/Id"}
+        readSeq: {"$ref":"#/components/schemas/Seq"}
     WsContact:
       type: "object"
       additionalProperties: false

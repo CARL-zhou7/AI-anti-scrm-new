@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { chatApi } from '../api/chat'
+import { newChatUuid } from '../utils/chatUuid'
 
 const props = defineProps<{ dialogId: string }>()
 const emit = defineEmits<{ sent: [] }>()
 const label = ref('按住说话')
+const recording = ref(false)
 const error = ref('')
 const uploading = ref(false)
 const failed = ref<{ key: string; blob: Blob }>()
-let pointer: number | undefined
-let initialY = 0
-let cancelled = false
 let permit = 0
 let active = false
 let recorder: MediaRecorder | undefined
@@ -43,7 +42,7 @@ async function upload(file: { key: string; blob: Blob }) {
 function finish(send: boolean) {
   if (!active) return
   active = false
-  pointer = undefined
+  recording.value = false
   permit++
   clearInterval(timer)
   const current = recorder
@@ -62,11 +61,12 @@ async function begin() {
   failed.value = undefined
   error.value = ''
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-    error.value = '当前浏览器无法录制语音，请使用支持麦克风录制的浏览器。'
+    error.value = window.isSecureContext === false
+      ? '浏览器要求在安全连接下使用麦克风，当前页面无法录制语音。'
+      : '当前浏览器无法录制语音，请使用支持麦克风录制的浏览器。'
     return
   }
   active = true
-  cancelled = false
   const token = ++permit
   label.value = '正在准备麦克风'
   try {
@@ -86,18 +86,19 @@ async function begin() {
       input.getTracks().forEach(track => track.stop())
       if (stream === input) stream = undefined
       const blob = new Blob(chunks, { type: mimeType })
-      if (mounted && blob.size) void upload({ blob, key: crypto.randomUUID() })
+      if (mounted && blob.size) void upload({ blob, key: newChatUuid() })
       else uploading.value = false
     }
     current.onerror = () => { finish(false); error.value = '录音中断，请重试。' }
     input.getTracks().forEach(track => { track.onended = () => finish(false) })
     const started = performance.now()
     current.start(250)
-    label.value = '松开发送 · 上滑取消'
+    recording.value = true
+    label.value = '点击发送'
     timer = setInterval(() => {
       const elapsed = performance.now() - started
-      if (elapsed >= 59_800) finish(!cancelled)
-      else label.value = cancelled ? '松开取消' : `${Math.floor(elapsed / 1000)} 秒 · 上滑取消`
+      if (elapsed >= 59_800) finish(true)
+      else label.value = `点击发送 ${Math.floor(elapsed / 1000)}秒`
     }, 100)
   } catch (problem) {
     if (token !== permit || !mounted) return
@@ -107,32 +108,13 @@ async function begin() {
   }
 }
 
-function down(event: PointerEvent) {
-  if (event.button !== 0 || active || uploading.value) return
-  event.preventDefault()
-  pointer = event.pointerId
-  initialY = event.clientY
-  const button = event.currentTarget as HTMLButtonElement
-  button.focus()
-  button.setPointerCapture(event.pointerId)
+function toggle() {
+  if (uploading.value) return
+  if (active) {
+    if (recorder) finish(true)
+    return
+  }
   void begin()
-}
-
-function move(event: PointerEvent) {
-  if (!active || event.pointerId !== pointer) return
-  cancelled = initialY - event.clientY >= 48
-  label.value = cancelled ? '松开取消' : '松开发送 · 上滑取消'
-}
-
-function up(event: PointerEvent) {
-  if (event.pointerId === pointer) finish(event.type === 'pointerup' && initialY - event.clientY < 48)
-}
-
-function keyboard(event: KeyboardEvent) {
-  if (event.key !== ' ' && event.key !== 'Enter') return
-  event.preventDefault()
-  if (event.type === 'keyup') finish(!cancelled)
-  else if (!event.repeat) void begin()
 }
 
 function cancel() { finish(false) }
@@ -147,9 +129,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="chat-voice-control">
-    <button type="button" class="button button-light hold-voice" :disabled="uploading"
-      @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up"
-      @keydown="keyboard" @keyup="keyboard" @keydown.esc.prevent="cancel">{{ uploading ? '正在发送语音…' : label }}</button>
+    <button type="button" class="button button-light hold-voice" :class="{ recording }" :disabled="uploading"
+      :title="active ? '点击发送' : '点击开始录音'" @click="toggle" @keydown.esc.prevent="cancel">{{ uploading ? '正在发送语音…' : label }}</button>
     <small v-if="error" role="alert">{{ error }}
       <button v-if="failed" type="button" class="text-button" @click="upload(failed)">重试</button>
     </small>
@@ -157,6 +138,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.hold-voice { touch-action:none; user-select:none; white-space:nowrap; }
-.chat-voice-control { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.hold-voice { touch-action:none; user-select:none; width:var(--chat-action-w, 88px); min-width:var(--chat-action-w, 88px); height:36px; min-height:36px; padding:2px 4px; font-size:var(--chat-action-font, 14px); line-height:1.15; white-space:normal; text-align:center; overflow-wrap:anywhere; border-radius:8px; }
+.hold-voice.recording { color:#842a1d; }
+.chat-voice-control { display:flex; flex-direction:column; align-items:flex-start; gap:6px; flex:none; width:var(--chat-action-w, 88px); }
+.chat-voice-control > small { max-width:100%; color:#842a1d; font-size:11px; line-height:1.3; overflow-wrap:anywhere; }
+.chat-voice-control > small .text-button { display:inline; padding:0 2px; font-size:11px; }
 </style>

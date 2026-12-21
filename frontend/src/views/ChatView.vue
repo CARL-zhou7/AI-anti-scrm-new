@@ -99,7 +99,7 @@ async function refreshLists() {
       if (disposed) return
       dialogs.value = [...new Map(newDialogs.map(item => [item.dialogId, item])).values()]
       friends.value = newFriends
-      invites.value = newInvites
+      invites.value = newInvites.filter(item => item.status === 'PENDING')
     } while (refreshAgain)
   } catch (problem) {
     announce(problem)
@@ -119,6 +119,7 @@ async function init() {
     agreeAnalysis.value = currentConsent.analysis
     if (!disposed && !consent.value.requiresReview && auth.account) {
       connection.start(auth.account.id)
+      connection.setPresence(true)
       await refreshLists()
       await refreshNotices()
     }
@@ -232,6 +233,11 @@ function visibleRead(id: string, seq: string) {
   if (historyActive && document.visibilityState === 'visible' && summary && BigInt(seq) > BigInt(summary.readSeq)) {
     void chatApi.read(id, seq).then(refreshLists).catch(announce)
   }
+}
+
+function isRead(item: ChatMessage) {
+  const summary = dialogs.value.find(entry => entry.dialogId === item.dialogId)
+  return !!summary && BigInt(item.seq) <= BigInt(summary.peerReadSeq ?? '0')
 }
 
 async function loadLatest(id: string) {
@@ -495,6 +501,10 @@ watch(() => connection.frame, (frame) => {
     noticeRevision.value++
     void refreshNotices()
   }
+  if (frame.type === 'dialog.read') {
+    const item = dialogs.value.find(entry => entry.dialogId === frame.dialogId)
+    if (item) item.peerReadSeq = frame.readSeq
+  }
   if (frame.type === 'session.ready' || frame.type === 'contact.changed' || frame.type === 'dialog.changed'
       || frame.type === 'message.created' || frame.type === 'message.ack') void refreshLists()
   if (frame.type === 'session.ready'
@@ -533,10 +543,12 @@ function refreshOnFocus() {
 }
 
 onMounted(() => {
+  connection.setPresence(true)
   void init()
   document.addEventListener('visibilitychange', refreshOnFocus)
 })
 onBeforeUnmount(() => {
+  connection.setPresence(false)
   disposed = true
   stopAudio()
   historyActive = false
@@ -633,7 +645,10 @@ onBeforeUnmount(() => {
           <h2>好友</h2>
           <p v-if="!friends.length" class="chat-side-note">暂无好友</p>
           <div v-for="friend in friends" :key="friend.dialogId" class="chat-contact">
-            <button class="text-button" @click="openDialog(friend.dialogId)">{{ friend.user.username }}</button>
+            <span class="chat-contact-name">
+              <button class="text-button" @click="openDialog(friend.dialogId)">{{ friend.user.username }}</button>
+              <small class="chat-presence" :class="{ online: friend.online }">{{ friend.online ? '在线' : '离线' }}</small>
+            </span>
             <button class="text-button" :disabled="busy" @click="removeFriend(friend)">解除好友</button>
           </div>
         </template>
@@ -643,13 +658,21 @@ onBeforeUnmount(() => {
         <header v-if="panel !== 'empty'" class="chat-thread-heading">
           <button class="text-button chat-back" @click="leaveConversation('empty')">返回列表</button>
           <h2>{{ panel === 'notices' ? '知御官方通告' : dialog?.peer.username || '会话' }}</h2>
-          <button v-if="panel === 'conversation' && dialog?.active && calls.enabled" class="text-button"
-            :disabled="calls.active || calls.busy" @click="dialCall">语音通话</button>
-          <button v-if="panel === 'conversation' && calls.enabled" class="text-button" :disabled="busy"
-            @click="listCallHistory()">通话记录</button>
-          <button v-if="panel === 'conversation' && dialog?.active && processing?.analysis && consent.analysis && !analyzing"
-            class="text-button" @click="analyzing = true">分析对话</button>
-          <small v-if="panel === 'conversation'" role="status">{{ connection.status === 'ready' ? '已连接' : '正在重连' }}</small>
+          <div class="chat-thread-actions">
+            <small v-if="panel === 'conversation'" role="status">{{ connection.status === 'ready' ? '已连接' : '正在重连' }}</small>
+            <button v-if="panel === 'conversation' && calls.enabled" class="text-button" :disabled="busy"
+              @click="listCallHistory()">通话记录</button>
+            <button v-if="panel === 'conversation' && dialog?.active && processing?.analysis && consent.analysis && !analyzing"
+              class="text-button" @click="analyzing = true">分析对话</button>
+            <button v-if="panel === 'conversation' && dialog?.active && calls.enabled" type="button"
+              class="chat-call-icon-button" :disabled="calls.active || calls.busy" aria-label="语音通话" title="语音通话"
+              @click="dialCall">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6.6 10.8a15.7 15.7 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.24 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.6a1 1 0 0 1-.25 1z" />
+              </svg>
+            </button>
+          </div>
         </header>
 
         <div v-if="panel === 'empty'" class="chat-empty">{{ defaultPrompt }}</div>
@@ -684,6 +707,7 @@ onBeforeUnmount(() => {
               :class="{ own: item.authorId === auth.account?.id, 'chat-highlight': highlight?.messageId === item.messageId }"
               @contextmenu.prevent="menu = item.messageId">
               <time :datetime="item.sentAt">{{ formatter.format(new Date(item.sentAt)) }}</time>
+              <small v-if="item.authorId === auth.account?.id" class="chat-read-status" :class="{ read: isRead(item) }">{{ isRead(item) ? '已读' : '未读' }}</small>
               <div class="chat-message-line">
                 <input v-if="analyzing && item.kind !== 'CALL'" type="checkbox" :aria-label="'选择 ' + formatter.format(new Date(item.sentAt)) + ' 的消息'"
                   :checked="selection.includes(item.messageId)" @change="checkMessage(item.messageId, $event)" />
@@ -720,10 +744,15 @@ onBeforeUnmount(() => {
           <ChatAnalysisPanel v-if="analyzing && dialog?.active" :key="dialog.dialogId" :dialog-id="dialog.dialogId"
             :message-ids="selection" @close="closeAnalysis" @completed="refreshNotices" />
           <form v-else-if="dialog?.active" class="chat-compose" @submit.prevent="submit">
-            <textarea ref="draftBox" v-model="draft" rows="2" aria-label="输入消息" placeholder="输入消息" @keydown="keySend"></textarea>
-            <div><ChatVoiceButton v-if="!usingCallMicrophone" :key="dialog.dialogId" :dialog-id="dialog.dialogId" @sent="syncMessages" />
-              <small>{{ [...draft].length }} / 2000</small>
-              <button class="button" :disabled="connection.status !== 'ready' || !draft.trim() || [...draft].length > 2000">发送</button></div>
+            <div class="chat-compose-box">
+              <div class="chat-compose-field">
+                <textarea ref="draftBox" v-model="draft" rows="2" aria-label="输入消息" placeholder="输入消息" @keydown="keySend"></textarea>
+              </div>
+              <div class="chat-compose-actions">
+                <ChatVoiceButton v-if="!usingCallMicrophone" :key="dialog.dialogId" :dialog-id="dialog.dialogId" @sent="syncMessages" />
+                <button class="button chat-send-button" :disabled="connection.status !== 'ready' || !draft.trim() || [...draft].length > 2000">发送</button>
+              </div>
+            </div>
           </form>
           <p v-else class="chat-compose chat-side-note">好友确认后可以发送消息。</p>
         </template>
@@ -734,7 +763,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-page { width:var(--wrap); margin:26px auto; }
-.chat-heading, .chat-thread-heading, .chat-contact, .chat-compose > div { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.chat-heading, .chat-thread-heading, .chat-contact { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .chat-heading h1 { margin:0 0 14px; }
 .chat-layout { display:grid; grid-template-columns:minmax(225px, 28%) minmax(0,1fr); border:1px solid var(--border); border-radius:6px; background:var(--surface); overflow:hidden; min-height:530px; height:min(680px, 77dvh); }
 .chat-sidebar { border-right:1px solid var(--border); overflow:auto; background:#f3f6f7; }
@@ -757,15 +786,27 @@ onBeforeUnmount(() => {
 .chat-search input, .chat-compose textarea { min-width:0; width:100%; border:1px solid var(--border); border-radius:4px; background:white; color:var(--ink); font:inherit; padding:8px 10px; }
 .chat-search .button { flex:none; padding:6px 9px; }
 .chat-contact { margin:0 10px; padding:8px 4px; border-bottom:1px solid var(--border); }
+.chat-contact-name { display:flex; align-items:center; gap:8px; min-width:0; }
+.chat-presence { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.chat-presence::before { content:''; width:6px; height:6px; border-radius:50%; background:#a9b4bb; }
+.chat-presence.online { color:#1f7a4d; }
+.chat-presence.online::before { background:#2ca35f; }
 .chat-main { min-width:0; min-height:0; display:flex; flex-direction:column; background:#f9faf9; }
-.chat-thread-heading { border-bottom:1px solid var(--border); padding:12px 18px; background:var(--surface); }
+.chat-thread-heading { flex-wrap:wrap; border-bottom:1px solid var(--border); padding:12px 18px; background:var(--surface); }
 .chat-thread-heading h2 { margin:0; font-size:18px; }
+.chat-thread-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-left:auto; }
+.chat-call-icon-button { display:inline-flex; align-items:center; justify-content:center; flex:none; width:34px; height:34px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--ink); cursor:pointer; }
+.chat-call-icon-button:hover:not(:disabled), .chat-call-icon-button:focus-visible { background:#dce7ee; }
+.chat-call-icon-button:disabled { color:var(--muted); cursor:default; opacity:.6; }
+.chat-call-icon-button svg { display:block; }
 .chat-empty { margin:auto; text-align:center; padding:26px; }
 .chat-messages { display:flex; flex-direction:column; align-items:stretch; gap:12px; flex:1; overflow:auto; padding:16px 20px; }
 .chat-older { align-self:center; }
 .chat-message { max-width:78%; align-self:flex-start; }
 .chat-message.own { align-self:flex-end; text-align:right; }
 .chat-message time { font-size:11px; }
+.chat-read-status { margin-left:6px; font-size:11px; color:var(--muted); }
+.chat-read-status.read { color:#1f7a4d; }
 .chat-message-line { display:flex; align-items:center; gap:4px; }
 .chat-message-line p { margin:2px 0; padding:9px 12px; border-radius:8px; background:#e7eef2; white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; }
 .own .chat-message-line { flex-direction:row-reverse; }
@@ -773,8 +814,19 @@ onBeforeUnmount(() => {
 .chat-menu-button { border-radius:4px; padding:3px 7px; }
 .chat-menu-button:hover, .chat-menu-button:focus-visible { background:#dce7ee; }
 .chat-transcript-toggle { flex:none; font-size:12px; white-space:nowrap; }
-.chat-compose { padding:12px 18px; border-top:1px solid var(--border); background:var(--surface); }
-.chat-compose textarea { box-sizing:border-box; resize:vertical; max-height:140px; }
+.chat-compose { --chat-action-w:88px; --chat-action-font:14px; padding:10px 14px 12px; border-top:1px solid var(--border); background:var(--surface); }
+form.chat-compose { flex:none; padding:6px 16px 14px; border-top:0; background:transparent; }
+.chat-compose-box { display:flex; flex-direction:column; gap:10px; padding:12px 14px 10px; border:1px solid #c2d2de; border-radius:14px; background:#fff; }
+.chat-compose-box:focus-within { border-color:#728da7; box-shadow:0 0 0 2px #dceaf4; }
+.chat-compose-field { min-width:0; }
+.chat-compose-actions { display:flex; align-items:flex-start; gap:8px; }
+.chat-compose textarea { display:block; height:clamp(88px,12dvh,120px); resize:none; border:0; border-radius:0; background:transparent; padding:0; line-height:1.55; }
+.chat-compose textarea:focus-visible { outline:none; }
+.chat-compose-actions :deep(.hold-voice:not(.recording)) { background:#f2f6f9; border-color:#d4e0e8; color:var(--ink); }
+.chat-compose-actions :deep(.hold-voice:not(.recording):hover) { background:#e6eef4; }
+.chat-send-button { flex:none; margin-left:auto; width:var(--chat-action-w); min-width:var(--chat-action-w); height:36px; min-height:36px; padding:2px 6px; font-size:var(--chat-action-font); line-height:1.15; border-radius:8px; background:var(--navy); color:#fff; }
+.chat-send-button:enabled:hover { background:#263f5b; }
+.chat-send-button:disabled { background:#e7eef3; color:#506479; opacity:1; }
 .chat-consent { max-width:690px; padding:18px 22px; border:1px solid var(--border); background:var(--surface); }
 .chat-consent h2 { margin-top:0; }
 .consent-option { display:block; margin:12px 0; }
@@ -789,5 +841,10 @@ onBeforeUnmount(() => {
   .chat-layout:not(.chat-detail-open) .chat-main, .chat-detail-open .chat-sidebar { display:none; }
   .chat-back { display:inline; }
   .chat-message { max-width:90%; }
+  .chat-compose { --chat-action-w:76px; --chat-action-font:12px; padding:10px 12px; }
+  form.chat-compose { padding:5px 10px 10px; }
+  .chat-compose-box { padding:9px 10px 8px; gap:8px; border-radius:12px; }
+  .chat-compose textarea { height:76px; }
+  .chat-compose-actions { gap:6px; }
 }
 </style>

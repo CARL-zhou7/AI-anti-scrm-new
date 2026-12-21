@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { chatApi, type CallAction, type CallDisclosure, type ChatCall } from '../api/chat'
 import { ApiError } from '../api/http'
+import { newChatUuid } from '../utils/chatUuid'
 import { useChatConnection } from './chatConnection'
 
 const live = (call?: ChatCall) => Boolean(call && !call.endedAt)
@@ -59,7 +60,7 @@ export const useChatCalls = defineStore('chat-calls', () => {
       const state = await chatApi.processing()
       if (generation !== epoch || !state.rtcEnabled) return
       enabled.value = true
-      deviceKey = crypto.randomUUID()
+      deviceKey = newChatUuid()
       const accepted = await chatApi.disclosure()
       if (generation !== epoch) return
       disclosure.value = accepted
@@ -124,7 +125,7 @@ export const useChatCalls = defineStore('chat-calls', () => {
   async function dial(dialogId: string) {
     if (!enabled.value || !disclosure.value?.acknowledged || active.value || !deviceKey) return
     await run(async () => {
-      if (outgoing?.dialogId !== dialogId) outgoing = { dialogId, requestKey: crypto.randomUUID() }
+      if (outgoing?.dialogId !== dialogId) outgoing = { dialogId, requestKey: newChatUuid() }
       const generation = epoch
       try {
         const call = await chatApi.dial(dialogId, deviceKey, outgoing.requestKey)
@@ -144,7 +145,7 @@ export const useChatCalls = defineStore('chat-calls', () => {
     if (!call || !live(call)) return
     await run(async () => {
       const generation = epoch
-      const key = crypto.randomUUID()
+      const key = newChatUuid()
       if (command === 'HANGUP') {
         ending = true
         clearMedia()
@@ -162,7 +163,7 @@ export const useChatCalls = defineStore('chat-calls', () => {
           apply(latest)
           if (command === 'HANGUP' && live(latest)) {
             const changed = await chatApi.callAction(latest, command, deviceKey,
-              latest.version === call.version ? key : crypto.randomUUID())
+              latest.version === call.version ? key : newChatUuid())
             if (generation === epoch) apply(changed)
           } else if (accepting && latest.status === 'RINGING') throw problem
         }
@@ -242,7 +243,7 @@ export const useChatCalls = defineStore('chat-calls', () => {
       try {
         const latest = await chatApi.call(callId)
         if (isCurrent() && live(latest)) {
-          const changed = await chatApi.callAction(latest, 'HANGUP', deviceKey, crypto.randomUUID())
+          const changed = await chatApi.callAction(latest, 'HANGUP', deviceKey, newChatUuid())
           if (isCurrent()) apply(changed)
         }
       } catch { /* The server will also close a room without a live pair. */ }
@@ -262,7 +263,7 @@ export const useChatCalls = defineStore('chat-calls', () => {
     const generation = epoch
     await run(async () => {
       try {
-        const changed = await chatApi.recordingChoice(call, deviceKey, agreed, crypto.randomUUID())
+        const changed = await chatApi.recordingChoice(call, deviceKey, agreed, newChatUuid())
         if (generation === epoch) apply(changed)
       } catch (problem) {
         if (!(problem instanceof ApiError) || problem.status !== 409) throw problem
@@ -270,7 +271,7 @@ export const useChatCalls = defineStore('chat-calls', () => {
         if (generation !== epoch) return
         apply(latest)
         if (latest.status === 'ACTIVE' && ['OFF', 'PENDING'].includes(latest.recordingStatus)) {
-          const changed = await chatApi.recordingChoice(latest, deviceKey, agreed, crypto.randomUUID())
+          const changed = await chatApi.recordingChoice(latest, deviceKey, agreed, newChatUuid())
           if (generation === epoch) apply(changed)
         }
       }

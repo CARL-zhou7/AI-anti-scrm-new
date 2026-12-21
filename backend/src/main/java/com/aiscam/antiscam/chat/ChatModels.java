@@ -23,10 +23,10 @@ final class ChatModels {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Invite(String inviteId, UserView applicant, UserView recipient, String status, Instant createdAt,
                   String dialogId) {}
-    record Friend(UserView user, String dialogId, String requestNo) {}
+    record Friend(UserView user, String dialogId, String requestNo, boolean online) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Dialog(String dialogId, UserView peer, boolean active, String lastSeq, String readSeq,
-                  int unreadCount, Message lastVisible) {}
+                  String peerReadSeq, int unreadCount, Message lastVisible) {}
     record Read(@NotBlank String readSeq) {}
     record Done(boolean done) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)

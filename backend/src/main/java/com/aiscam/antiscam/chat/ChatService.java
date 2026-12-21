@@ -51,13 +51,16 @@ class ChatService {
     private final SignedCursor cursors;
     private final ApplicationEventPublisher events;
     private final ChatProcessingConfig processing;
+    private final ChatPresence presence;
 
-    ChatService(JdbcClient jdbc, UserRepository users, ApplicationEventPublisher events, ChatProcessingConfig processing) {
+    ChatService(JdbcClient jdbc, UserRepository users, ApplicationEventPublisher events,
+            ChatProcessingConfig processing, ChatPresence presence) {
         this.jdbc = jdbc;
         this.users = users;
         this.cursors = new SignedCursor();
         this.events = events;
         this.processing = processing;
+        this.presence = presence;
     }
 
     Consent consent(long actor) {
@@ -206,8 +209,14 @@ class ChatService {
         var rows = jdbc.sql("SELECT d.id,d.request_no,peer.id AS peer_id,peer.username " + MEMBERSHIPS
                         + " AND d.status='ACTIVE' AND d.id<:before ORDER BY d.id DESC LIMIT :limit")
                 .param("actor", actor).param("before", before(scope, actor, cursor)).param("limit", checkLimit(limit) + 1)
-                .query((r, i) -> new Friend(peer(r), r.getString("id"), r.getString("request_no"))).list();
+                .query((r, i) -> new Friend(peer(r), r.getString("id"), r.getString("request_no"),
+                        presence.online(r.getLong("peer_id")))).list();
         return page(scope, actor, rows, limit, Friend::dialogId);
+    }
+
+    List<Long> friendIds(long actor) {
+        return jdbc.sql("SELECT peer.id " + MEMBERSHIPS + " AND d.status='ACTIVE'")
+                .param("actor", actor).query(Long.class).list();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -228,7 +237,9 @@ class ChatService {
         var boundary = cursors.decode(scope, Long.toString(actor), cursor)
                 .orElse("9999-12-31 23:59:59.999/" + Long.MAX_VALUE).split("/", 2);
         var rows = jdbc.sql("""
-                SELECT d.id,d.status,d.last_seq,dm.read_seq,peer.id AS peer_id,peer.username,
+                SELECT d.id,d.status,d.last_seq,dm.read_seq,
+                  (SELECT pm.read_seq FROM im_dialog_member pm WHERE pm.dialog_id=d.id AND pm.user_id=peer.id) AS peer_read_seq,
+                  peer.id AS peer_id,peer.username,
                   COALESCE((SELECT m.sent_at FROM im_message m WHERE m.dialog_id=d.id AND
                 """ + VISIBLE + """
                   ORDER BY m.seq DESC LIMIT 1), dm.created_at) AS activity,
@@ -240,10 +251,11 @@ class ChatService {
                 """).param("actor", actor).param("activity", boundary[0]).param("before", id(boundary[1]))
                 .param("limit", checkLimit(limit) + 1)
                 .query((r, i) -> new DialogRow(r.getString("id"), peer(r), "ACTIVE".equals(r.getString("status")),
-                        r.getString("last_seq"), r.getString("read_seq"), r.getInt("unread"), r.getString("activity"))).list();
+                        r.getString("last_seq"), r.getString("read_seq"), r.getString("peer_read_seq"),
+                        r.getInt("unread"), r.getString("activity"))).list();
         var result = page(scope, actor, rows, limit, row -> row.activity() + "/" + row.id());
         return new Page<>(result.items().stream().map(row -> new Dialog(row.id(), row.peer(), row.active(), row.lastSeq(),
-                row.readSeq(), row.unread(), latest(actor, id(row.id())))).toList(), result.hasMore(), result.nextCursor());
+                row.readSeq(), row.peerReadSeq(), row.unread(), latest(actor, id(row.id())))).toList(), result.hasMore(), result.nextCursor());
     }
 
     MessagePage messages(long actor, long dialogId, String cursor, String after, String through, int limit) {
@@ -288,10 +300,16 @@ class ChatService {
         memberDialog(dialogId, actor);
         var requested = sequence(body.readSeq());
         if (requested.compareTo(dialog.lastSeq()) > 0) throw ApiException.field("readSeq", "VALUE_INVALID", "已读位置超过会话末尾");
+        var previous = jdbc.sql("SELECT read_seq FROM im_dialog_member WHERE dialog_id=? AND user_id=? FOR UPDATE")
+                .params(dialogId, actor).query(String.class).single();
         jdbc.sql("UPDATE im_dialog_member SET read_seq=? WHERE dialog_id=? AND user_id=? AND read_seq<?")
                 .params(requested, dialogId, actor, requested).update();
         var current = jdbc.sql("SELECT read_seq FROM im_dialog_member WHERE dialog_id=? AND user_id=? FOR UPDATE")
                 .params(dialogId, actor).query(String.class).single();
+        if (new BigInteger(current).compareTo(new BigInteger(previous)) > 0) {
+            events.publishEvent(new Push(dialog.peer(actor), Map.of("type", "dialog.read",
+                    "dialogId", Long.toString(dialogId), "readSeq", current)));
+        }
         return new Read(current);
     }
 
@@ -543,5 +561,5 @@ class ChatService {
     }
     record Receipt(long actor, String operation, long scope, byte[] key, byte[] fingerprint, Optional<Long> resourceId) {}
     private record Scanned(String seq, Message message) {}
-    private record DialogRow(String id, UserView peer, boolean active, String lastSeq, String readSeq, int unread, String activity) {}
+    private record DialogRow(String id, UserView peer, boolean active, String lastSeq, String readSeq, String peerReadSeq, int unread, String activity) {}
 }

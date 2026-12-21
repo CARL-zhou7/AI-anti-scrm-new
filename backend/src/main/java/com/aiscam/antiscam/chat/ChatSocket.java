@@ -35,12 +35,14 @@ class ChatSocket extends TextWebSocketHandler {
     private final ChatService chat;
     private final LoginSessions sessions;
     private final ObjectMapper json;
+    private final ChatPresence presence;
     private final Map<String, Client> clients = new ConcurrentHashMap<>();
 
-    ChatSocket(ChatService chat, LoginSessions sessions, ObjectMapper json) {
+    ChatSocket(ChatService chat, LoginSessions sessions, ObjectMapper json, ChatPresence presence) {
         this.chat = chat;
         this.sessions = sessions;
         this.json = json;
+        this.presence = presence;
     }
 
     @Override
@@ -76,6 +78,16 @@ class ChatSocket extends TextWebSocketHandler {
             }
             if ("ping".equals(type) && frame.size() == 2) {
                 send(client, Map.of("type", "pong", "nonce", field(frame, "nonce")));
+                return;
+            }
+            if ("presence.active".equals(type) && frame.size() == 1) {
+                long accountId = ChatService.id(client.handshake.account().id());
+                if (presence.activate(socket.getId(), accountId)) notifyFriends(accountId);
+                return;
+            }
+            if ("presence.inactive".equals(type) && frame.size() == 1) {
+                Long offline = presence.deactivate(socket.getId());
+                if (offline != null) notifyFriends(offline);
                 return;
             }
             if (!"message.send".equals(type) || frame.size() != 4) throw invalidFrame();
@@ -120,7 +132,7 @@ class ChatSocket extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession socket, CloseStatus status) {
-        clients.remove(socket.getId());
+        disconnected(socket);
     }
 
     @Override
@@ -143,8 +155,26 @@ class ChatSocket extends TextWebSocketHandler {
         }
     }
 
-    private void close(WebSocketSession socket, CloseStatus status) {
+    private void disconnected(WebSocketSession socket) {
         clients.remove(socket.getId());
+        Long offline = presence.deactivate(socket.getId());
+        if (offline != null) notifyFriends(offline);
+    }
+
+    private void notifyFriends(long accountId) {
+        var friendIds = new java.util.HashSet<String>();
+        chat.friendIds(accountId).forEach(id -> friendIds.add(Long.toString(id)));
+        if (friendIds.isEmpty()) return;
+        Map<String, Object> frame = Map.of("type", "contact.changed");
+        clients.values().forEach(client -> {
+            if (client.bound && friendIds.contains(client.handshake.account().id()) && validate(client)) {
+                send(client, frame);
+            }
+        });
+    }
+
+    private void close(WebSocketSession socket, CloseStatus status) {
+        disconnected(socket);
         try { socket.close(status); }
         catch (IOException | IllegalStateException ignored) { }
     }
