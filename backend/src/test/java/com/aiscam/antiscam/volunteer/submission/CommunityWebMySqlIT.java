@@ -18,6 +18,7 @@ import com.aiscam.antiscam.community.ContributionMergeExecutor;
 import com.aiscam.antiscam.community.ContributionMergeModel;
 import com.aiscam.antiscam.community.ReviewExpiryScanner;
 import com.aiscam.antiscam.community.ReviewService;
+import com.aiscam.antiscam.simulation.engine.SimulationOrchestrator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -132,6 +133,7 @@ class CommunityWebMySqlIT {
 
     @MockitoBean CaseCheckModel checkModel;
     @MockitoBean ContributionMergeModel mergeModel;
+    @MockitoBean SimulationOrchestrator orchestrator;
 
     private long ownerId;
     private long voterBId;
@@ -143,7 +145,7 @@ class CommunityWebMySqlIT {
     void seed() {
         CLOCK.set(BASE);
         jdbc.execute("SET FOREIGN_KEY_CHECKS=0");
-        for (String table : new String[]{"community_review_notice", "community_case_publication", "community_review_context",
+        for (String table : new String[]{"simulation_session", "community_review_notice", "community_case_publication", "community_review_context",
                 "community_proposal_relation", "proposal_contribution", "community_review_binding", "community_contribution_context", "community_revision", "community_branch",
                 "community_contribution_assessment", "community_case_outcome", "review_decision", "review_vote", "review_item", "material_proposal",
                 "community_contribution", "community_comment", "community_like", "community_case", "case_check",
@@ -179,6 +181,108 @@ class CommunityWebMySqlIT {
                             List.of(new CommunityViews.DiffView("教学环节", "原案例", "新增身份核对环节")),
                             "教学环节", List.of("WATCH", "REVERSE")));
         });
+    }
+
+    @Test
+    void adminCanResetAndRemoveOrdinaryUserWithoutLosingCommunityRecords() throws Exception {
+        Session owner = login("webowner"), voter = login("webvoterB");
+        long topic = admit(owner, "合成案例：兼职群里有人提出小额返利。", "合成来源");
+        confirmInitial(topic, owner, voter, login("webvoterC"));
+        String base = "/anti.scam/v1";
+        String accountPath = base + "/admin/users/" + ownerId;
+        String nextPassword = "NewSynthetic!2026";
+        var password = Map.of("password", nextPassword, "confirmPassword", nextPassword);
+        send(voter, HttpMethod.PUT, accountPath + "/password", password, 401);
+        send(voter, HttpMethod.DELETE, accountPath, null, 401);
+
+        long adminId = user("webadmin", "ADMIN");
+        Session admin = new Session();
+        mockMvc.perform(request(HttpMethod.POST, base + "/auth/login").session(admin.http)
+                        .header("X-Login-Role", "ADMIN").with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(Map.of("username", "webadmin", "password", PASSWORD))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        send(admin, HttpMethod.DELETE, base + "/admin/users/" + adminId, null, 404);
+        send(admin, HttpMethod.PUT, accountPath + "/password",
+                Map.of("password", nextPassword, "confirmPassword", "Different!2026"), 400);
+        send(admin, HttpMethod.PUT, accountPath + "/password", password, 200);
+        get(owner, base + "/auth/me", 401);
+        send(new Session(), HttpMethod.POST, base + "/auth/login", Map.of("username", "webowner", "password", PASSWORD), 401);
+
+        Session signedBackIn = new Session();
+        var account = send(signedBackIn, HttpMethod.POST, base + "/auth/login",
+                Map.of("username", "webowner", "password", nextPassword), 200);
+        assertFalse(account.has("authVersion"));
+        get(signedBackIn, base + "/auth/me", 200);
+        send(admin, HttpMethod.DELETE, accountPath, null, 200);
+        send(admin, HttpMethod.DELETE, accountPath, null, 200);
+        get(signedBackIn, base + "/auth/me", 401);
+        send(new Session(), HttpMethod.POST, base + "/auth/login", Map.of("username", "webowner", "password", nextPassword), 401);
+        assertTrue(get(admin, base + "/admin/users?query=webowner", 200).path("items").isEmpty());
+        assertEquals("SUSPENDED", jdbc.queryForObject("SELECT status FROM volunteer_membership WHERE user_id=?", String.class, ownerId));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM case_topic WHERE id=?", Integer.class, topic));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM review_vote WHERE voter_id=?", Integer.class, ownerId));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action='USER_REMOVED' AND object_ref=?",
+                Integer.class, "sys_user:" + ownerId));
+    }
+
+    @Test
+    void anInitialVoteMakesTheCasePlayableWithoutReplacingTheBuiltInScenarios() throws Exception {
+        Session owner = login("webowner"), second = login("webvoterB"), third = login("webvoterC");
+        Session reader = login("weboutsider");
+        var original = get(reader, "/anti.scam/v1/scenarios", 200);
+        long topic = admit(owner, "有人在兼职群以任务返利为由联系当事人。对方要求预付费用。", "合成来源");
+        String catalog = "/anti.scam/v1/community-experiences?topicId=" + topic;
+        assertTrue(get(reader, catalog, 200).isEmpty());
+        confirmInitial(topic, owner, second, third);
+
+        var experience = get(reader, catalog, 200).get(0);
+        assertTrue(experience.path("modes").toString().contains("WATCH"));
+        assertTrue(experience.path("modes").toString().contains("REVERSE"));
+        assertEquals(original, get(reader, "/anti.scam/v1/scenarios", 200));
+        String id = experience.path("id").asText();
+        String scenario = experience.path("scenarioId").asText();
+        String scammer = get(reader, "/anti.scam/v1/scammer-profiles", 200).path("items").get(0).path("id").asText();
+        String victim = get(reader, "/anti.scam/v1/victim-profiles", 200).path("items").get(0).path("id").asText();
+        var start = mapper.createObjectNode().put("startRequestId", UUID.randomUUID().toString()).put("scenarioId", scenario)
+                .put("scammerProfileId", scammer).put("victimProfileId", victim).put("mode", "REVERSE")
+                .put("communityExperienceId", id);
+        var state = send(reader, HttpMethod.POST, "/anti.scam/v1/simulations", start, 201);
+        var chosen = state.path("configuration").path("scenario");
+        assertEquals(experience.path("title").asText(), chosen.path("name").asText());
+        assertTrue(chosen.path("description").asText().contains("兼职群"));
+        assertEquals(state.path("sessionId"), send(reader, HttpMethod.POST, "/anti.scam/v1/simulations", start, 200).path("sessionId"));
+        var watchStart = start.deepCopy().put("startRequestId", UUID.randomUUID().toString()).put("mode", "WATCH");
+        var communityWatch = send(third, HttpMethod.POST, "/anti.scam/v1/simulations", watchStart, 201);
+        assertEquals(chosen, communityWatch.path("configuration").path("scenario"));
+        assertTrue(jdbc.queryForObject("SELECT scenario_snapshot FROM simulation_session WHERE id=?", String.class,
+                communityWatch.path("sessionId").asText()).contains("对方要求预付费用"));
+        start.remove("communityExperienceId");
+        send(reader, HttpMethod.POST, "/anti.scam/v1/simulations", start, 409);
+        start.put("startRequestId", UUID.randomUUID().toString()).put("mode", "WATCH");
+        var legacy = send(second, HttpMethod.POST, "/anti.scam/v1/simulations", start, 201);
+        assertEquals(original.get(0).path("name"), legacy.path("configuration").path("scenario").path("name"));
+
+        jdbc.update("UPDATE community_case SET status='RESTRICTED' WHERE topic_id=?", topic);
+        assertTrue(get(reader, catalog, 200).isEmpty());
+        get(reader, "/anti.scam/v1/community-experiences/" + id, 404);
+        assertEquals(chosen, get(reader, "/anti.scam/v1/simulations/" + state.path("sessionId").asText(), 200)
+                .path("configuration").path("scenario"));
+    }
+
+    @Test
+    void aCustomCategoryPublishesAsReverseWithoutBorrowingUnrelatedWatchRules() throws Exception {
+        Session owner = login("webowner"), reader = login("weboutsider");
+        var body = submitBody("有人接到自称客服的退款通知。随后通过官方渠道核实订单。", "合成材料")
+                .put("category", "冒充客服退款诈骗");
+        long topic = Long.parseLong(send(owner, HttpMethod.POST, "/anti.scam/v1/cases", body, 201).path("topicId").asText());
+        checkExecutor.runOnce();
+        admissionScanner.runOnce();
+        confirmInitial(topic, owner, login("webvoterB"), login("webvoterC"));
+        var item = get(reader, "/anti.scam/v1/community-experiences?topicId=" + topic, 200).get(0);
+        assertEquals(1, item.path("modes").size());
+        assertEquals("REVERSE", item.path("modes").get(0).asText());
+        assertTrue(item.path("title").asText().contains("冒充客服退款诈骗"));
+        assertTrue(item.path("introduction").asText().contains("退款通知"));
     }
 
     // ------------------------------------------------------------------ web acceptance
@@ -779,7 +883,7 @@ class CommunityWebMySqlIT {
     private JsonNode perform(Session session, HttpMethod method, String path, Object body, int expected)
             throws Exception {
         var builder = request(method, path).session(session.http);
-        if (method != HttpMethod.GET) builder.with(csrf());
+        if (method != HttpMethod.GET) builder.with(csrf().asHeader());
         if (body != null) {
             builder.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body));
         }

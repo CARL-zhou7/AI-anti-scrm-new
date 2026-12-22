@@ -9,6 +9,7 @@ import com.aiscam.antiscam.simulation.rules.FundRules;
 import java.util.List;
 import com.aiscam.antiscam.auth.domain.UserRepository;
 import com.aiscam.antiscam.common.error.ApiException;
+import com.aiscam.antiscam.community.CommunityExperienceService;
 import com.aiscam.antiscam.config.SimulationProperties;
 import com.aiscam.antiscam.content.avatar.AvatarStore;
 import com.aiscam.antiscam.content.domain.*;
@@ -32,6 +33,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -78,6 +80,7 @@ public class SimulationTransitions {
     private final SimulationInterventionRepository interventions;
     private final InterventionStateAssembler interventionStates;
     private final SceneRuleRepository sceneRules;
+    private final CommunityExperienceService communityExperiences;
 
     public SimulationTransitions(SimulationSessionRepository sessions, SimulationRoundRepository rounds,
             SimulationMessageRepository messages, AgentPromptRepository prompts, UserRepository users,
@@ -87,11 +90,13 @@ public class SimulationTransitions {
             ObjectProvider<SimulationSignals> signals, EntityManager em, Clock clock, FundFlowRepository funds,
             TrustPolicyRepository policies, TrustEventService trustEvents, WaitingItemService waiting,
             SimulationScammerDraftRepository drafts, SimulationInterventionRepository interventions,
-            InterventionStateAssembler interventionStates, SceneRuleRepository sceneRules) {
+            InterventionStateAssembler interventionStates, SceneRuleRepository sceneRules,
+            CommunityExperienceService communityExperiences) {
         this.drafts = drafts;
         this.interventions = interventions;
         this.interventionStates = interventionStates;
         this.sceneRules = sceneRules;
+        this.communityExperiences = communityExperiences;
         this.waiting=waiting;
         this.policies = policies;
         this.trustEvents = trustEvents;
@@ -132,12 +137,14 @@ public class SimulationTransitions {
 
     public StartResult start(long userId, String httpSessionId, StartRequest req, long scenarioId, long scammerId,
             long victimId, Instant receivedAt, InterventionMode interventionMode, boolean v4Watch) {
-        users.lockById(userId).orElseThrow(ApiException::notFound);
+        users.lockById(userId).filter(user -> !user.isDeleted()).orElseThrow(ApiException::notFound);
         var existing = sessions.findByUserIdAndStartRequestId(userId, req.startRequestId());
         if (existing.isPresent()) {
             var s = existing.get();
             if (s.isDeleted()) throw ApiException.notFound();
-            if (s.getMode() != req.selectedMode() || s.getScenarioId() != scenarioId || s.getScammerProfileId() != scammerId || s.getVictimProfileId() != victimId) {
+            if (s.getMode() != req.selectedMode() || s.getScenarioId() != scenarioId || s.getScammerProfileId() != scammerId
+                    || s.getVictimProfileId() != victimId
+                    || !Objects.equals(snapshots.communityExperienceId(s.getScenarioSnapshot()), req.communityExperienceId())) {
                 throw ApiException.idempotencyConflict();
             }
             return new StartResult(false, assembler.assemble(s));
@@ -146,6 +153,8 @@ public class SimulationTransitions {
                 .ifPresent(active -> { throw ApiException.activeSimulationExists(active.getId().toString()); });
         var calibrated = calibrator.calibrate(req.timing(), httpSessionId, userId, receivedAt);
         var scenario = scenarios.shareLockById(scenarioId).orElseThrow(ApiException::notFound);
+        var experience = req.communityExperienceId() == null ? null
+                : communityExperiences.forStart(req.communityExperienceId(), scenarioId, req.selectedMode());
         var scammer = scammers.shareLockById(scammerId).orElseThrow(ApiException::notFound);
         var victim = victims.shareLockById(victimId).orElseThrow(ApiException::notFound);
         if (!scammer.isEnabled() || !victim.isEnabled()) throw ApiException.profileUnavailable();
@@ -169,7 +178,7 @@ public class SimulationTransitions {
         var trust = victim.scenarioProfile(scenario.getScenarioCode());
         var voicePair = voices.map(scammer.getAge(), scammer.getGender(), victim.getAge(), victim.getGender());
         var session = new SimulationSession(userId, req.startRequestId(), scenarioId, scammerId, victimId,
-                snapshots.scenario(scenario), snapshots.scammer(scammer), snapshots.victim(victim, scenario.getScenarioCode()),
+                snapshots.scenario(scenario, experience), snapshots.scammer(scammer), snapshots.victim(victim, scenario.getScenarioCode()),
                 active.get(PromptType.SCAMMER).getId(), active.get(PromptType.VICTIM).getId(),
                 active.get(PromptType.NARRATOR).getId(), active.get(PromptType.REPORT).getId(),
                 snapshots.write(runtimeSnapshot(voicePair, policy, req.selectedMode(), v4Watch)), calibrated.startedAt(), calibrated.receivedAt(),
@@ -380,7 +389,8 @@ public class SimulationTransitions {
             return new ReverseHint(null);
         }
         var code = ScenarioCode.valueOf(snapshots.read(session.getScenarioSnapshot()).path("scenario_code").asText());
-        return new ReverseHint(ReverseEducation.hint(code, roundNo));
+        return new ReverseHint(snapshots.communityExperienceId(session.getScenarioSnapshot()) == null
+                ? ReverseEducation.hint(code, roundNo) : ReverseEducation.communityObservation());
     }
 
     private boolean acceptsReverseInput(SimulationSession session, SimulationRound round) {

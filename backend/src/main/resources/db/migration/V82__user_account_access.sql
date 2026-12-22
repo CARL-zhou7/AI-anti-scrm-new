@@ -1,0 +1,3 @@
+ALTER TABLE sys_user
+  ADD COLUMN deleted_at DATETIME(3) NULL,
+  ADD COLUMN auth_version BIGINT NOT NULL DEFAULT 0;

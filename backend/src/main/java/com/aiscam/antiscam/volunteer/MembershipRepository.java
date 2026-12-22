@@ -31,7 +31,7 @@ public interface MembershipRepository extends Repository<User, Long> {
                    TIMESTAMPDIFF(MICROSECOND, '1970-01-01', u.created_at) DIV 1000 AS createdMillis,
                    m.status AS volunteerStatus, COALESCE(m.row_version, 0) AS version
             FROM sys_user u LEFT JOIN volunteer_membership m ON m.user_id = u.id
-            WHERE u.role = 'USER' AND LOCATE(LOWER(:query), u.username_key) > 0
+            WHERE u.role = 'USER' AND u.deleted_at IS NULL AND LOCATE(LOWER(:query), u.username_key) > 0
               AND (:before IS NULL OR u.created_at < :before OR (u.created_at = :before AND u.id < :id))
             ORDER BY u.created_at DESC, u.id DESC LIMIT :size
             """, nativeQuery = true)

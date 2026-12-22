@@ -144,6 +144,7 @@ export interface StartRequest {
   // V1.4 does not require timing evidence; the server then uses the request arrival time as the start time.
   timing?: TimingEvidence
   mode?: 'WATCH' | 'REVERSE'
+  communityExperienceId?: string
 }
 export interface Configuration { scenario: Scenario; scammer: ScammerProfilePayload; victim: VictimProfilePayload }
 export interface AudioSegment { startMs: number; endMs: number; charStart: number; charEnd: number }

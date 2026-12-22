@@ -2,11 +2,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ConfigurationView from '../views/ConfigurationView.vue'
 import { contentApi } from '../api/content'
+import { communityExperienceApi } from '../api/communityExperience'
 import { ApiError } from '../api/http'
 import type { ScammerProfilePayload, VictimProfilePayload } from '../api/types'
 
 const push = vi.hoisted(() => vi.fn())
-vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRouter: () => ({ push }) }))
+const query = vi.hoisted(() => ({ communityExperienceId: undefined as string | undefined }))
+vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()),
+  useRouter: () => ({ push }), useRoute: () => ({ query }) }))
 
 const scammer: ScammerProfilePayload = { id: '1', avatar: { key: 's', url: '/anti.scam/v1/avatars/s' }, speakingAvatar: { key: 's2', url: '/anti.scam/v1/avatars/s2' }, name: '人物甲', age: 35,
   gender: '男', identity: '身份甲', description: '描述甲', contextTime: '时间甲', contextPlace: '地点甲', currentState: '状态甲',
@@ -16,6 +19,7 @@ const victim: VictimProfilePayload = { id: '2', avatar: { key: 'v', url: '/anti.
   antiFraudAwareness: 'MEDIUM', riskTendency: 'HIGH', personalityTraits: '性格乙' }
 
 beforeEach(() => {
+  query.communityExperienceId = undefined
   vi.spyOn(contentApi, 'listScenarios').mockResolvedValue([{ id: '1', code: 'TASK_REBATE', name: '服务器场景', description: '服务器简介', focus: '内容侧重' }])
   vi.spyOn(contentApi, 'listScammerProfiles').mockResolvedValue({ items: [scammer], nextCursor: null, hasMore: false })
   vi.spyOn(contentApi, 'listVictimProfiles').mockResolvedValue({ items: [victim], nextCursor: null, hasMore: false })
@@ -32,6 +36,29 @@ async function select() {
   for (const img of wrapper.findAll('img')) await img.trigger('load')
   return wrapper
 }
+
+it('keeps a community watch case selected while the user picks or resets portraits', async () => {
+  query.communityExperienceId = '27'
+  vi.spyOn(communityExperienceApi, 'get').mockResolvedValue({ id: '27', topicId: '38', scenarioId: '1',
+    title: '兼职群里的回报承诺', introduction: '当事人收到了一条兼职邀请。', modes: ['WATCH'] })
+  push.mockResolvedValueOnce(undefined)
+  const wrapper = mount(ConfigurationView, { global: { stubs: { RouterLink: true } } })
+  await flushPromises()
+  expect(wrapper.get('.scenario-list').text()).toContain('兼职群里的回报承诺')
+  expect(wrapper.find('[data-testid=scenario-option]').exists()).toBe(false)
+  for (const card of wrapper.findAll('[data-testid=profile-card]')) await card.trigger('click')
+  await wrapper.get('[data-testid=configuration-reset]').trigger('click')
+  expect(wrapper.get('.scenario-list').text()).toContain('兼职群里的回报承诺')
+  for (const card of wrapper.findAll('[data-testid=profile-card]')) await card.trigger('click')
+  for (const img of wrapper.findAll('img')) await img.trigger('load')
+  await wrapper.get('[data-testid=configuration-start]').trigger('click')
+  await flushPromises()
+  expect(push).toHaveBeenLastCalledWith({ path: '/simulation', query: {
+    scenarioId: '1', scammerProfileId: '1', victimProfileId: '2', communityExperienceId: '27',
+  } })
+  push.mockClear()
+  wrapper.unmount()
+})
 
 it('keeps entry busy during navigation and allows retry if navigation fails', async () => {
   let rejectNavigation!: (error: Error) => void

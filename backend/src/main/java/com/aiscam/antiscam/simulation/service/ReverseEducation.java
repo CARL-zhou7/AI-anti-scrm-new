@@ -50,6 +50,10 @@ public final class ReverseEducation {
         };
     }
 
+    public static String communityObservation() {
+        return "结合案例背景，区分对方的说法和可独立核实的事实。";
+    }
+
     public static String lesson(int roundNo, ReverseEnding ending, String reply) {
         if (roundNo == ReverseEnding.MAX_ROUNDS)
             return "本轮达到演练上限。尚未确认的事项保持原状。";
@@ -100,8 +104,9 @@ public final class ReverseEducation {
         return safeText(value) ? value : fallback;
     }
 
-    public static ConfigurationView configuration(ConfigurationView snapshot) {
-        return new ConfigurationView(scenario(snapshot.scenario().id(), snapshot.scenario().code()),
+    public static ConfigurationView configuration(ConfigurationView snapshot, boolean communityExperience) {
+        var scene = communityExperience ? snapshot.scenario() : scenario(snapshot.scenario().id(), snapshot.scenario().code());
+        return new ConfigurationView(scene,
                 portrait(snapshot.scammer()), portrait(snapshot.victim()));
     }
 

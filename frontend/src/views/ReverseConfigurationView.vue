@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '../api/http'
+import { communityExperienceApi, type CommunityExperience } from '../api/communityExperience'
 import { simulationApi } from '../api/simulation'
 import type { ReverseCatalog, StartRequest } from '../api/types'
 
 const router = useRouter()
+const route = useRoute()
+const experienceId = typeof route.query.communityExperienceId === 'string' ? route.query.communityExperienceId : ''
+const experience = shallowRef<CommunityExperience>()
 const instructions = ref<HTMLDialogElement>()
 const step = ref<'instructions' | 'scene' | 'portrait'>('instructions')
 const catalog = shallowRef<ReverseCatalog>()
@@ -21,7 +25,19 @@ async function chooseScene() {
   step.value = 'scene'
   if (catalog.value || busy.value) return
   busy.value = true; error.value = ''
-  try { catalog.value = await simulationApi.reverseCatalog() }
+  try {
+    const [choices, item] = await Promise.all([simulationApi.reverseCatalog(),
+      experienceId ? communityExperienceApi.get(experienceId) : Promise.resolve(undefined)])
+    if (item && (!item.modes.includes('REVERSE') || !choices.scenarios.some(scene => scene.id === item.scenarioId))) {
+      throw new Error('这条社区案例暂时无法进行反向演绎，请返回选择其他案例。')
+    }
+    catalog.value = choices
+    if (item) {
+      experience.value = item
+      scenarioId.value = item.scenarioId
+      step.value = 'portrait'
+    }
+  }
   catch (cause) { error.value = cause instanceof Error ? cause.message : '场景读取失败，请重试' }
   finally { busy.value = false }
 }
@@ -31,7 +47,8 @@ async function confirm() {
   if (!pending || pending.scenarioId !== scenarioId.value || pending.scammerProfileId !== scammerId.value
       || pending.victimProfileId !== victimId.value) {
     pending = { mode: 'REVERSE', startRequestId: crypto.randomUUID(), scenarioId: scenarioId.value,
-      scammerProfileId: scammerId.value, victimProfileId: victimId.value }
+      scammerProfileId: scammerId.value, victimProfileId: victimId.value,
+      ...(experience.value ? { communityExperienceId: experience.value.id } : {}) }
   }
   busy.value = true; error.value = ''; resumeId.value = ''
   try {
@@ -76,6 +93,7 @@ async function confirm() {
     </section>
 
     <form v-if="step === 'portrait' && catalog" class="configuration-section" data-testid="reverse-portraits" @submit.prevent="confirm">
+      <div v-if="experience" class="selected-experience"><h2>{{ experience.title }}</h2><p>{{ experience.introduction }}</p></div>
       <h2>选择虚构人物</h2>
       <label>你的舞台角色
         <select v-model="scammerId" required :disabled="busy">
@@ -95,7 +113,8 @@ async function confirm() {
           <p>{{ selectedVictim.description }}</p></div>
       </article>
       <div class="actions">
-        <button class="button button-light" type="button" :disabled="busy" @click="step = 'scene'">返回场景</button>
+        <RouterLink v-if="experience" class="button button-light" to="/configuration">返回开始体验</RouterLink>
+        <button v-else class="button button-light" type="button" :disabled="busy" @click="step = 'scene'">返回场景</button>
         <button class="button button-primary" type="submit" :disabled="busy || !scammerId || !victimId">确认进入演绎</button>
       </div>
     </form>
@@ -104,6 +123,8 @@ async function confirm() {
 
 <style scoped>
 .reverse-config { max-width:860px; }
+.selected-experience { margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border); }
+.selected-experience h2,.selected-experience p { margin:0 0 6px; }
 .instructions { width:min(490px,calc(100vw - 36px)); color:var(--ink); background:var(--surface); border:1px solid var(--border); padding:26px; border-radius:8px; }
 .instructions::backdrop { background:rgb(12 23 39 / .62); }
 .close { position:absolute; inset:8px 10px auto auto; padding:4px 10px; font-size:22px; }

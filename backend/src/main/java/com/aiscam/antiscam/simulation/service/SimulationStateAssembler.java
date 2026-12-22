@@ -81,7 +81,8 @@ public class SimulationStateAssembler {
         var configuration = snapshots.toConfigurationView(s.getScenarioSnapshot(), s.getScammerSnapshot(), s.getVictimSnapshot());
         return new State(s.getId().toString(), s.getStatus().name(), Long.toString(s.getStateVersion()), format(s.getStartedAt()),
                 format(s.getDeadlineAt()), format(s.getEndedAt()), s.getCurrentRoundNo(),
-                s.isReverse() ? ReverseEducation.configuration(configuration) : configuration,
+                s.isReverse() ? ReverseEducation.configuration(configuration,
+                        snapshots.communityExperienceId(s.getScenarioSnapshot()) != null) : configuration,
                 current == null ? null : liveRound(s, current), s.isReverse() ? null : latestRisk, outcome, interruption,
                 current == null ? null : format(current.getReadingUntil()), nextAction, s.isPaused(), format(s.getPausedAt()),
                 s.getPausedTotalMs(), report, s.isReverse() ? reverseFunds() : Funds.from(s, false, snapshots.fundsV3(s)),
@@ -105,7 +106,6 @@ public class SimulationStateAssembler {
     }
 
     public ReverseReport reverseReport(SimulationSession s) {
-        var scenario = reverseScenario(s);
         var completed = rounds.findBySessionIdOrderByRoundNoAsc(s.getId()).stream()
                 .filter(r -> r.getPhase() == RoundPhase.COMPLETE).map(r -> {
                     var lines = messages.findByRoundId(r.getId());
@@ -114,7 +114,7 @@ public class SimulationStateAssembler {
                     String victim = lines.stream().filter(m -> m.getSpeakerRole() == SpeakerRole.VICTIM)
                             .findFirst().orElseThrow().getContent();
                     String observation = ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding(), victim)
-                            + " " + ReverseEducation.observation(scenario);
+                            + " " + reverseObservation(s);
                     return new ReverseReportRound(r.getRoundNo(), trainee, publicReply(victim), observation);
                 }).toList();
         boolean finished = s.getStatus() == SimulationStatus.FINISHED;
@@ -248,12 +248,17 @@ public class SimulationStateAssembler {
             String reply = messages.findByRoundIdAndSpeakerRole(r.getId(), SpeakerRole.VICTIM)
                     .map(SimulationMessage::getContent).orElse(null);
             return new Analysis("防范观察", ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding(), reply),
-                    ReverseEducation.observation(reverseScenario(s)), null, null, null,
+                    reverseObservation(s), null, null, null,
                     format(r.getAnalysisSavedAt()), format(r.getAnalysisPresentedAt()), null, null, null);
         }
         return new Analysis(r.getFraudStage(), r.getSpeechAnalysis(), r.getMethodAnalysis(), r.getVictimPsychology(),
                 r.getRiskScore(), r.getRiskReason(), format(r.getAnalysisSavedAt()), format(r.getAnalysisPresentedAt()),
                 trustChange(s, r.getRoundNo()), r.getMethodShort(), r.getIntentShort());
+    }
+
+    private String reverseObservation(SimulationSession s) {
+        return snapshots.communityExperienceId(s.getScenarioSnapshot()) == null
+                ? ReverseEducation.observation(reverseScenario(s)) : ReverseEducation.communityObservation();
     }
 
     private TrustChange trustChange(SimulationSession s, int roundNo) {

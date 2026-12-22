@@ -193,8 +193,8 @@ export const communityApi = {
   notices: (before?: string) => http.get<{ items: CommunityNotice[]; nextBefore?: string | null }>(`/community/notices${query({ before })}`),
   readNotice: (id: string) => http.put<void>(`/community/notices/${id}/read`, {}),
   outcomeGroups: () => http.get<CommunityOutcomeGroup[]>('/community/outcome-groups'),
-  list: (category?: string, cursor?: string, search?: string, filter?: string) =>
-    http.get<CommunityCasePage>(`/community/cases${query({ category, cursor, search, filter })}`),
+  list: (category?: string, cursor?: string, search?: string, filter?: string, limit?: number) =>
+    http.get<CommunityCasePage>(`/community/cases${query({ category, cursor, search, filter, limit })}`),
   get: (topicId: string, versionId?: string) =>
     http.get<CommunityDetail>(`/community/cases/${topicId}${query({ versionId })}`),
   /** 近 7 天加权热榜：独立有效投票人数 45% + 可见评论 25% + 采纳且仍有效的实质修正/补充 30%。 */

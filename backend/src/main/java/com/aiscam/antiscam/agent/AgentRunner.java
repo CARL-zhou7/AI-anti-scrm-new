@@ -545,7 +545,9 @@ public class AgentRunner {
                 ending 使用 CONTINUE、PRE_CLOSE 或 END。PRE_CLOSE 表示准备结束但仍可继续。
                 """ + com.aiscam.antiscam.simulation.service.ReverseEducation.replyChoices() + """
 
-                """ + "\n场景：" + scene.scenarioName() + "\n本轮阶段：" + phase
+                """ + "\n场景：" + scene.scenarioName()
+                + (scene.scenarioDescription().isBlank() ? "" : "\n公开情景背景，仅供参照：" + scene.scenarioDescription())
+                + "\n本轮阶段：" + phase
                 + (preparingToClose ? "\n上一轮仍在准备收束，重复内容不构成新进展。" : "")
                 + (attempt > 0 ? "\n上一份回应未通过校验，请只使用允许的句子与字段。" : "")
                 + "\n已保存的情景台词如下：\n" + history;

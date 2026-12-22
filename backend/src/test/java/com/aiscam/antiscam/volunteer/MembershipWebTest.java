@@ -85,7 +85,8 @@ class MembershipWebTest {
         login(UserRole.ADMIN);
         update(token("USER"), GRANT).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
         mvc.perform(put(LIST + "/7/volunteer").session(session)).andExpect(status().isForbidden());
-        verifyNoInteractions(memberships, users);
+        verifyNoInteractions(memberships);
+        verify(users, never()).lockById(anyLong());
         when(users.lockById(7)).thenReturn(Optional.of(new User("test", "fixture", UserRole.USER)));
         var result = update(token("ADMIN"), GRANT).andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value("1"))
                 .andExpect(jsonPath("$.data.status").value("ACTIVE")).andExpect(jsonPath("$.data.userId").value("7"))

@@ -75,7 +75,7 @@ class DraftAdoptionFundsTest {
         when(signals.getObject()).thenReturn(mock(SimulationSignals.class));
         var transitions = new SimulationTransitions(sessions,rounds,messages,null,null,null,null,null,null,
                 new ConfigurationSnapshots(new ObjectMapper()),null,mock(SimulationEventHub.class),null,null,
-                new SimulationProperties(),signals,null,Clock.systemUTC(),funds,null,null,null,drafts,interventions,null,null);
+                new SimulationProperties(),signals,null,Clock.systemUTC(),funds,null,null,null,drafts,interventions,null,null,null);
         if (rejected) {
             assertThrows(AgentCallException.class, () -> transitions.adoptDraft(1,2,3,1,null,null,null));
             verify(messages,never()).saveAndFlush(any());

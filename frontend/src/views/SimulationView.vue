@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { communityExperienceApi } from '../api/communityExperience'
 import { contentApi } from '../api/content'
 import { authApi } from '../api/auth'
 import { adminApi } from '../api/admin'
@@ -68,7 +69,8 @@ const pendingReverseReceipts = new Map<() => Promise<EffectResult>, { target: Re
 const ids = computed(() => {
   const q = route.query
   const pick = (k: string) => typeof q[k] === 'string' && /^[1-9][0-9]{0,19}$/.test(q[k] as string) ? q[k] as string : null
-  return { scenario: pick('scenarioId'), scammer: pick('scammerProfileId'), victim: pick('victimProfileId') }
+  return { scenario: pick('scenarioId'), scammer: pick('scammerProfileId'), victim: pick('victimProfileId'),
+    communityExperience: pick('communityExperienceId') }
 })
 const live = computed(() => phase.value === 'running' && status.value === 'RUNNING' && view.stage !== 'TERMINAL')
 const interrupted = computed(() => view.stage === 'TERMINAL' && view.terminal?.status === 'INTERRUPTED')
@@ -91,17 +93,23 @@ function preloadPortraits(...profiles: (ScammerProfilePayload | VictimProfilePay
 
 async function load() {
   phase.value = 'loading'; notice.value = ''
-  const { scenario, scammer, victim } = ids.value
+  const { scenario, scammer, victim, communityExperience } = ids.value
   if (!scenario || !scammer || !victim) { leaving = true; await router.replace('/configuration'); return }
   try {
-    const [scenarios, s, v] = await Promise.all([contentApi.listScenarios(), contentApi.getScammerProfile(scammer), contentApi.getVictimProfile(victim)])
+    const [scenarios, s, v, experience] = await Promise.all([contentApi.listScenarios(), contentApi.getScammerProfile(scammer),
+      contentApi.getVictimProfile(victim), communityExperience ? communityExperienceApi.get(communityExperience) : Promise.resolve(undefined)])
     const sc = scenarios.find(x => x.id === scenario)
     if (!sc) { block('所选场景不存在，请返回重新选择', 'configuration'); return }
-    preview.value = { scenario: sc, scammer: s, victim: v }
+    if (experience && (experience.scenarioId !== sc.id || !experience.modes.includes('WATCH'))) {
+      block('这条社区案例暂时无法观看，请返回重新选择', 'configuration'); return
+    }
+    preview.value = { scenario: experience ? { ...sc, name: experience.title, description: experience.introduction, focus: '社区案例' } : sc,
+      scammer: s, victim: v }
     await preloadPortraits(s, v).catch(() => { throw new Error('人物形象加载失败，请重试') })
     phase.value = 'ready'
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) block('所选画像已不可用，请返回重新选择', 'configuration')
+    if (e instanceof ApiError && e.code === 'EXPERIENCE_UNAVAILABLE') block(e.message, 'configuration')
+    else if (e instanceof ApiError && e.status === 404) block('所选画像已不可用，请返回重新选择', 'configuration')
     else block(message(e), 'retry')
   }
 }
@@ -112,13 +120,15 @@ async function start() {
   phase.value = 'starting'
   // V1.4 has no business deadline, so no timing evidence is sent: the server uses the request arrival time.
   pendingStart = { startRequestId: crypto.randomUUID(), scenarioId: preview.value.scenario.id, scammerProfileId: preview.value.scammer.id,
-    victimProfileId: preview.value.victim.id }
+    victimProfileId: preview.value.victim.id,
+    ...(ids.value.communityExperience ? { communityExperienceId: ids.value.communityExperience } : {}) }
   let state: SimulationState
   try {
     state = await sendStart()
   } catch (e) {
     if (e instanceof ApiError && e.code === 'ACTIVE_SIMULATION_EXISTS') block('你已有一场进行中的演绎（可能在其他窗口或标签页），请先在原页面完成或退出。', 'home')
     else if (e instanceof ApiError && e.code === 'PROFILE_UNAVAILABLE') block('所选画像已不可用，请返回重新选择', 'configuration')
+    else if (e instanceof ApiError && e.code === 'EXPERIENCE_UNAVAILABLE') block(e.message, 'configuration')
     else { notice.value = message(e); phase.value = 'ready' }
     return
   }

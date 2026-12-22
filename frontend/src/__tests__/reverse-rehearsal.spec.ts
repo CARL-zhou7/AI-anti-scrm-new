@@ -6,6 +6,7 @@ import router from '../router'
 import { useAuthStore } from '../stores/auth'
 import { ApiError } from '../api/http'
 import { simulationApi } from '../api/simulation'
+import { communityExperienceApi } from '../api/communityExperience'
 import { reportApi } from '../api/report'
 import type { Configuration, LiveMessage, ReportView, SimulationState } from '../api/types'
 import * as audioTracks from '../simulation/audioTrack'
@@ -39,6 +40,7 @@ beforeEach(() => {
   const auth = useAuthStore()
   auth.account = { id: '7', username: '测试', role: 'USER' }
   vi.spyOn(auth, 'bootstrap').mockResolvedValue()
+  vi.spyOn(communityExperienceApi, 'list').mockResolvedValue([])
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -53,6 +55,43 @@ it('opens the original WATCH configuration from the start experience cards', asy
   expect(start.get('[data-testid="experience-reverse"]').attributes('href')).toBe('/configuration/reverse')
   expect(router.resolve('/configuration/watch').matched[0]?.components?.default).toHaveProperty('__name', 'ConfigurationView')
   start.unmount()
+})
+
+it('keeps the original modes and carries a community case from its card into a new run', async () => {
+  const experience = { id: '27', topicId: '38', scenarioId: '1', title: '兼职群里的回报承诺',
+    introduction: '当事人收到了一条兼职邀请。', modes: ['WATCH', 'REVERSE'] as const }
+  const result = { ...experience, modes: [...experience.modes] }
+  vi.mocked(communityExperienceApi.list).mockResolvedValue([result])
+  vi.spyOn(communityExperienceApi, 'get').mockResolvedValue(result)
+  vi.spyOn(simulationApi, 'reverseCatalog').mockResolvedValue({
+    scenarios: [configuration.scenario], scammers: [configuration.scammer], victims: [configuration.victim],
+  })
+  const begin = vi.spyOn(simulationApi, 'start').mockResolvedValue(state(1))
+  vi.spyOn(simulationApi, 'state').mockResolvedValue(state(1))
+  vi.spyOn(simulationApi, 'reverseHint').mockResolvedValue({ text: '先核实情景中的信息。' })
+  const dialog = HTMLDialogElement.prototype
+  Object.defineProperty(dialog, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+  Object.defineProperty(dialog, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false } })
+  await router.push('/configuration')
+  const view = mount(RouterView, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="experience-watch"]').attributes('href')).toBe('/configuration/watch')
+  expect(view.get('[data-testid="experience-reverse"]').attributes('href')).toBe('/configuration/reverse')
+  const card = view.get('.experience-case')
+  expect(card.text()).toContain(experience.title)
+  expect(card.get('a').attributes('href')).toBe('/configuration/watch?communityExperienceId=27')
+  await card.get('a[href*="reverse?"]').trigger('click')
+  await flushPromises()
+  await view.get('dialog .button-primary').trigger('click')
+  await flushPromises()
+  expect(view.find('[data-testid="reverse-scenes"]').exists()).toBe(false)
+  const profiles = view.get('[data-testid="reverse-portraits"]')
+  expect(profiles.text()).toContain(experience.title)
+  for (const select of profiles.findAll('select')) await select.setValue('1')
+  await profiles.trigger('submit')
+  await flushPromises()
+  expect(begin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'REVERSE', scenarioId: '1', communityExperienceId: '27' }))
+  view.unmount()
 })
 
 it.each(['confirm', 'close'])('dismisses instructions via %s, then confirms scene and profiles into the shared stage', async dismiss => {

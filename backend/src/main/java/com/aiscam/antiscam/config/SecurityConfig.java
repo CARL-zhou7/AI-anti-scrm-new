@@ -32,8 +32,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    LoginSessions loginSessions(org.springframework.context.ApplicationEventPublisher events) {
-        return new LoginSessions(events);
+    LoginSessions loginSessions(org.springframework.context.ApplicationEventPublisher events,
+            org.springframework.beans.factory.ObjectProvider<com.aiscam.antiscam.auth.domain.UserRepository> users) {
+        return new LoginSessions(events, users);
     }
 
     @Bean
@@ -66,6 +67,7 @@ public class SecurityConfig {
                                 "/anti.scam/v1/videos/*/visits", "/anti.scam/v1/videos/*/saved-media").hasRole("USER")
                         .requestMatchers("/anti.scam/v1/community/**", "/anti.scam/v1/reviews/**",
                                 "/anti.scam/v1/branches/**", "/anti.scam/v1/contributions/**").hasRole("USER")
+                        .requestMatchers("/anti.scam/v1/community-experiences", "/anti.scam/v1/community-experiences/**").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/scenarios",
                                 "/anti.scam/v1/scammer-profiles/**", "/anti.scam/v1/victim-profiles/**",
                                 "/anti.scam/v1/avatars/**").hasAnyRole("USER", "ADMIN")

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { contentApi } from '../api/content'
+import { communityExperienceApi, type CommunityExperience } from '../api/communityExperience'
 import { ApiError } from '../api/http'
 import type { Scenario, ScammerProfilePayload, VictimProfilePayload } from '../api/types'
 import ScenarioPicker from '../components/ScenarioPicker.vue'
@@ -9,6 +10,9 @@ import ProfileCard from '../components/ProfileCard.vue'
 import ConfigurationSummary from '../components/ConfigurationSummary.vue'
 
 const router = useRouter()
+const route = useRoute()
+const experienceId = typeof route.query.communityExperienceId === 'string' ? route.query.communityExperienceId : ''
+const experience = ref<CommunityExperience>()
 const scenarios = ref<Scenario[]>([]), scammers = ref<ScammerProfilePayload[]>([]), victims = ref<VictimProfilePayload[]>([])
 const selectedScenarioId = ref<string | null>(null), selectedScammerId = ref<string | null>(null), selectedVictimId = ref<string | null>(null)
 const busy = ref(false), checking = ref(false), error = ref(''), notice = ref(''), reselect = ref(false)
@@ -32,7 +36,8 @@ function select(role: 'scenario' | 'scammer' | 'victim', id: string) {
 }
 
 function clearSelections() {
-  selectedScenarioId.value = selectedScammerId.value = selectedVictimId.value = null
+  selectedScenarioId.value = experience.value?.scenarioId ?? null
+  selectedScammerId.value = selectedVictimId.value = null
   notice.value = ''; reselect.value = false
 }
 
@@ -49,8 +54,18 @@ async function load() {
   busy.value = true; error.value = ''; clearSelections()
   failedAvatars.value.clear(); loadedAvatars.value.clear()
   try {
-    const [s, c, v] = await Promise.all([contentApi.listScenarios(), contentApi.listScammerProfiles(), contentApi.listVictimProfiles()])
+    const [s, c, v, item] = await Promise.all([contentApi.listScenarios(), contentApi.listScammerProfiles(),
+      contentApi.listVictimProfiles(), experienceId ? communityExperienceApi.get(experienceId) : Promise.resolve(undefined)])
+    if (item && (!item.modes.includes('WATCH') || !s.some(scene => scene.id === item.scenarioId))) {
+      throw new Error('这条社区案例暂时无法观看，请返回选择其他案例。')
+    }
     scenarios.value = s; scammers.value = c.items; victims.value = v.items
+    experience.value = item
+    if (item) {
+      selectedScenarioId.value = item.scenarioId
+      scenarios.value = s.map(scene => scene.id === item.scenarioId
+        ? { ...scene, name: item.title, description: item.introduction, focus: '社区案例' } : scene)
+    }
     scammerCursor.value = c.nextCursor; victimCursor.value = v.nextCursor
   } catch (e) { error.value = message(e) }
   finally { busy.value = false }
@@ -96,7 +111,8 @@ async function start() {
     else {
       // Entering the stage creates nothing and starts no clock; the run begins with the click on that page.
       try {
-        await router.push({ path: '/simulation', query: { scenarioId: selectedScenarioId.value!, scammerProfileId: selectedScammerId.value!, victimProfileId: selectedVictimId.value! } })
+        await router.push({ path: '/simulation', query: { scenarioId: selectedScenarioId.value!, scammerProfileId: selectedScammerId.value!, victimProfileId: selectedVictimId.value!,
+          ...(experience.value ? { communityExperienceId: experience.value.id } : {}) } })
       } catch (e) { notice.value = message(e) }
     }
   }
@@ -108,8 +124,10 @@ onMounted(load)
 <template>
   <div class="home-layout configuration-layout" :aria-busy="busy || checking">
     <header class="configuration-heading"><span class="eyebrow">反诈情景学习 · 配置体验</span><h1>选择场景与人物</h1>
-      <p>自由组合一个场景与双方画像，了解人物信息后确认配置。再次点击已选项即可取消选择。</p>
+      <p v-if="experience">案例已选好，选择双方人物后即可开演。</p>
+      <p v-else>自由组合一个场景与双方画像，了解人物信息后确认配置。再次点击已选项即可取消选择。</p>
       <div class="configuration-toolbar">
+        <RouterLink v-if="experienceId" class="button button-light" to="/configuration">返回开始体验</RouterLink>
         <button class="button button-light" data-testid="configuration-reset" :disabled="busy || checking || !(selectedScenarioId || selectedScammerId || selectedVictimId)" @click="clearSelections">重新选择</button>
       </div>
     </header>
@@ -117,7 +135,8 @@ onMounted(load)
     <section v-else-if="error" class="load-error" data-testid="configuration-error" role="alert"><h2>配置加载失败</h2><p>{{ error }}</p>
       <button class="button button-primary" data-testid="configuration-retry" @click="load">重新加载</button></section>
     <div v-else class="configuration-grid">
-      <section class="configuration-section scenario-list"><h2>01 选择诈骗场景</h2><p class="field-help">内容侧重不限制人物选择，也不会改变人物属性。</p>
+      <section v-if="experience" class="configuration-section scenario-list"><h2>{{ experience.title }}</h2><p>{{ experience.introduction }}</p></section>
+      <section v-else class="configuration-section scenario-list"><h2>01 选择诈骗场景</h2><p class="field-help">内容侧重不限制人物选择，也不会改变人物属性。</p>
         <ScenarioPicker :scenarios="scenarios" :selected="selectedScenarioId" :disabled="checking" @select="select('scenario', $event)" /></section>
       <section class="configuration-section"><h2>02 选择双方画像</h2>
         <div class="profile-columns">

@@ -23,6 +23,7 @@ public class SubmissionAccess {
         // The same row serializes grants, suspension, retries and competing revisions.
         (write ? users.lockById(id) : users.findById(id))
                 .filter(user -> user.getRole() == UserRole.USER && account.role() == UserRole.USER
+                        && !user.isDeleted() && user.getAuthVersion() == account.authVersion()
                         && user.getUsername().equals(account.username()))
                 .orElseThrow(() -> new ApiException(401, "UNAUTHENTICATED", "账户信息已变更，请重新登录"));
         if (volunteer && memberships.current(id)

@@ -79,8 +79,11 @@ public class SimulationService {
         long victim = id("victimProfileId", req.victimProfileId());
         // V1.4 does not require timing evidence; a missing one means the arrival time is the start time.
         String requestId = req.startRequestId().toLowerCase();
-        var normalized = new StartRequest(requestId, req.scenarioId(), req.scammerProfileId(), req.victimProfileId(), req.timing(), req.mode());
-        if (req.selectedMode() == SimulationMode.REVERSE && role != UserRole.USER) throw ApiException.notFound();
+        var normalized = new StartRequest(requestId, req.scenarioId(), req.scammerProfileId(), req.victimProfileId(),
+                req.timing(), req.mode(), req.communityExperienceId());
+        if (role != UserRole.USER && (req.selectedMode() == SimulationMode.REVERSE || req.communityExperienceId() != null)) {
+            throw ApiException.notFound();
+        }
         var intervention = role == UserRole.ADMIN ? InterventionMode.ADMIN_TEST : InterventionMode.NONE;
         boolean v4Watch = contractV4 && role == UserRole.USER && req.selectedMode() == SimulationMode.WATCH;
         try {

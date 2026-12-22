@@ -23,7 +23,7 @@ class VictimGuidanceRuntimeTest {
         var snapshots = new ConfigurationSnapshots(new ObjectMapper());
         var clock = Clock.fixed(Instant.parse("2026-10-31T00:00:00Z"), ZoneOffset.UTC);
         var service = new SimulationTransitions(sessions, rounds, messages, null, null, null, null, null, null,
-                snapshots, null, null, null, null, null, null, null, clock, ledger, null, trust, null, null, null, null, null);
+                snapshots, null, null, null, null, null, null, null, clock, ledger, null, trust, null, null, null, null, null, null);
         var session = mock(SimulationSession.class);
         when(session.getId()).thenReturn(7L); when(session.isRunning()).thenReturn(true);
         when(session.getCurrentRoundNo()).thenReturn(9);

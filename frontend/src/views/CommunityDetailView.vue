@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { communityExperienceApi } from '../api/communityExperience'
 import {
   communityApi, applicableModeText, contributionProgressText, contributionStatusText, reviewKindText, reviewStatusText, verificationText,
   type CommentView, type CommunityDetail, type CommunityProposal, type CommunityBranch, type CommunityRevision,
@@ -16,6 +17,7 @@ type Tab = 'home' | 'discussion' | 'contribute' | 'reviews' | 'branches' | 'vers
 
 const route = useRoute()
 const topicId = String(route.params.id)
+const playable = ref(false)
 const detail = ref<CommunityDetail | null>(null)
 const reviews = ref<ReviewView[]>([])
 const comments = ref<CommentView[]>([])
@@ -53,6 +55,11 @@ const chatStream = ref<HTMLElement | null>(null)
 
 const auth = useAuthStore()
 const myId = computed(() => auth.account?.id ?? '')
+
+async function refreshPlayable() {
+  try { playable.value = (await communityExperienceApi.list(topicId)).length > 0 }
+  catch { playable.value = false }
+}
 const category = computed(() => (detail.value ? categoryText(detail.value.category) : ''))
 const newsLinks = computed(() => (detail.value?.sources ?? []).filter(source => Boolean(source.url)))
 const otherEvidence = computed(() => detail.value?.sources ?? [])
@@ -73,6 +80,7 @@ const visibleContributions = computed(() => contributions.value.filter(item => {
 const caseText = computed(() => currentRevision.value?.text ?? detail.value?.published?.text ?? detail.value?.text ?? '')
 const branchReviews = computed(() => reviews.value.filter(review => !activeBranch.value || !review.branchId
   || review.branchId === activeBranch.value.branchId || review.draftBranchId === activeBranch.value.branchId))
+const pendingReviews = computed(() => branchReviews.value.filter(item => item.status === 'OPEN' && !item.myVote).length)
 const branchTree = computed(() => {
   const ordered: { branch: CommunityBranch; depth: number }[] = []
   function visit(parent?: string, depth = 0) {
@@ -85,7 +93,7 @@ const branchTree = computed(() => {
   return ordered
 })
 const tabItems: Array<{ key: Tab; label: string; testid: string }> = [
-  { key: 'home', label: '案例主页', testid: 'community-tab-home' },
+  { key: 'home', label: '案例概览', testid: 'community-tab-home' },
   { key: 'discussion', label: '社区讨论', testid: 'community-tab-discussion' },
   { key: 'contribute', label: '共同创作', testid: 'community-tab-contribute' },
   { key: 'branches', label: '案例分支', testid: 'community-tab-branches' },
@@ -122,6 +130,16 @@ async function chooseBranch(branch: CommunityBranch) {
   } catch (cause) {
     if (request === branchLoad) branchError.value = cause instanceof Error ? cause.message : '版本读取失败'
   }
+}
+
+async function showReviewVersions(review: ReviewView) {
+  const branch = branches.value.find(item => item.branchId === (review.draftBranchId ?? review.branchId))
+  if (branch && branch.branchId !== activeBranch.value?.branchId) await chooseBranch(branch)
+  selectTab('versions')
+  await nextTick()
+  const target = document.getElementById(`community-version-${review.resultRevisionId}`)
+    ?? document.getElementById('community-versions')
+  target?.scrollIntoView({ block: 'start' })
 }
 
 async function loadMoreRevisions() {
@@ -241,7 +259,7 @@ async function load() {
 
 function selectTab(next: Tab) {
   tab.value = next
-  if (next !== 'home') caseInfoExpanded.value = false
+  caseInfoExpanded.value = next === 'home'
   if (next !== 'home') void refreshProgress()
   if (next === 'discussion') {
     window.requestAnimationFrame(() => document.getElementById('discussion-section')?.scrollIntoView({ block: 'start' }))
@@ -434,7 +452,7 @@ async function castVote(review: ReviewView, position: Vote) {
       ? await communityApi.withdrawVote(review.reviewId, review.frozenHash)
       : await communityApi.vote(review.reviewId, { frozenHash: review.frozenHash, position })
     reviews.value = reviews.value.map(item => (item.reviewId === updated.reviewId ? updated : item))
-    if (updated.applicationStatus === 'APPLIED') void loadBranches()
+    if (updated.applicationStatus === 'APPLIED') { void loadBranches(); void refreshPlayable() }
   } catch (cause) {
     voteError.value = cause instanceof Error ? cause.message : '投票操作失败，请重试'
   } finally { voteBusy.value = null }
@@ -462,7 +480,7 @@ function evidenceTypeText(type: string) {
   return { DOCUMENT: '文档', LINK: '新闻链接', TESTIMONY: '当事人陈述', TEACHING: '教学材料' }[type] ?? type
 }
 
-onMounted(() => { void load(); window.addEventListener('scroll', collapseOnScroll, { passive: true }) })
+onMounted(() => { void load(); void refreshPlayable(); window.addEventListener('scroll', collapseOnScroll, { passive: true }) })
 watch(() => route.query.review, reviewId => {
   if (!loading.value && typeof reviewId === 'string') void openContributionReview(reviewId)
 })
@@ -475,7 +493,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="home-layout case-page" data-testid="community-detail">
-    <CommunityNotices @open="notice => { if (notice.topicId === topicId) void openContributionReview(notice.reviewId, true) }" />
+    <RouterLink to="/community" class="community-back">返回志愿者社区</RouterLink>
     <p v-if="loading" class="loading-state motion-pending" data-testid="community-detail-loading" role="status">正在读取案例…</p>
     <section v-else-if="error && !detail" class="load-error" data-testid="community-detail-error" role="alert">
       <p>{{ error }}</p>
@@ -483,32 +501,44 @@ onBeforeUnmount(() => {
     </section>
 
     <template v-else-if="detail">
-      <header class="configuration-section case-hero">
-        <p class="eyebrow">{{ category }} · 固定版本 {{ detail.versionId }} · ★{{ detail.stars ?? '—' }}</p>
-        <h1 data-testid="community-case-title">{{ detail.stats?.title ?? category }}</h1>
-        <label v-if="branches.length">当前分支
-          <select :value="activeBranch?.branchId" @change="event => { const branch = branches.find(item => item.branchId === (event.target as HTMLSelectElement).value); if (branch) void chooseBranch(branch) }">
-            <option v-for="branch in branches" :key="branch.branchId" :value="branch.branchId">{{ branch.name }}{{ branch.status === 'DRAFT' ? '（草稿）' : '' }}</option>
-          </select>
-        </label>
-        <p v-if="activeBranch" class="field-help">版本 {{ currentRevision?.revisionNo ?? '待确认' }} ·
-          {{ detail.stats?.participantCount ?? 0 }} 人参与 · 待投票 {{ branchReviews.filter(item => item.status === 'OPEN' && !item.myVote).length }} 项</p>
-        <p v-if="branchError" class="inline-error" role="alert">{{ branchError }} <button class="text-button" @click="loadBranches">重新读取分支</button></p>
-        <p v-if="detail.unsourced" class="unsourced-note" data-testid="community-unsourced">
-          <strong class="unsourced-badge">无来源</strong> 未核实事实，仅社区讨论
-        </p>
-        <p class="field-help">这里展示已通过检查并完成脱敏的固定版本；评议内容不会自动改变公共画像，也不发布素材。</p>
-        <div class="hero-stats">
-          <button class="like-button" :class="{ liked: detail.liked }" :aria-pressed="detail.liked" :disabled="likeBusy"
-            data-testid="community-like" @click="toggleLike">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 22V10l5-8 1.4 1.4a2 2 0 0 1 .6 1.7L13 10h6a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 22H7Zm0 0H3V10h4" /></svg>
-            <span data-testid="community-like-count">{{ detail.likeCount }}</span>
-          </button>
-          <span class="stat" data-testid="community-comment-count">评论 <strong>{{ detail.commentCount }}</strong></span>
-          <span class="stat" data-testid="community-heat">热度 <strong>{{ heat }}</strong></span>
-          <span class="stat" data-testid="community-rank">排名 <strong>{{ rank }}</strong></span>
-          <button class="button button-light" data-testid="community-join-discussion" @click="selectTab('discussion')">参与讨论</button>
-          <button class="button button-light" data-testid="community-go-contribute" @click="selectTab('contribute')">补充与纠错</button>
+      <header class="case-hero">
+        <div class="case-hero-main">
+          <p class="case-kicker">{{ category }} · 完整度 ★{{ detail.stars ?? '—' }}</p>
+          <h1 data-testid="community-case-title">{{ detail.stats?.title ?? category }}</h1>
+          <p v-if="detail.unsourced" class="unsourced-note" data-testid="community-unsourced">
+            <strong class="unsourced-badge">无来源</strong> 未核实事实，仅社区讨论
+          </p>
+          <div class="hero-stats">
+            <button class="like-button" :class="{ liked: detail.liked }" :aria-pressed="detail.liked" :disabled="likeBusy"
+              data-testid="community-like" @click="toggleLike">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 22V10l5-8 1.4 1.4a2 2 0 0 1 .6 1.7L13 10h6a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 22H7Zm0 0H3V10h4" /></svg>
+              <span data-testid="community-like-count">{{ detail.likeCount }}</span>
+            </button>
+            <span class="stat" data-testid="community-comment-count">评论 <strong>{{ detail.commentCount }}</strong></span>
+            <span class="stat" data-testid="community-heat">热度 <strong>{{ heat }}</strong></span>
+            <span class="stat" data-testid="community-rank">排名 <strong>{{ rank }}</strong></span>
+          </div>
+        </div>
+        <div class="branch-context">
+          <label v-if="branches.length">当前分支
+            <select :value="activeBranch?.branchId" @change="event => { const branch = branches.find(item => item.branchId === (event.target as HTMLSelectElement).value); if (branch) void chooseBranch(branch) }">
+              <option v-for="branch in branches" :key="branch.branchId" :value="branch.branchId">{{ branch.name }}{{ branch.status === 'DRAFT' ? '（草稿）' : '' }}</option>
+            </select>
+          </label>
+          <p v-if="activeBranch" class="branch-meta">
+            <span v-if="activeBranch.status === 'SUSPENDED'">分支暂停</span>
+            <span v-else-if="activeBranch.status === 'DRAFT'">分支待确认</span>
+            <span v-else-if="currentRevision">社区版本 {{ currentRevision.revisionNo }}</span>
+            <span v-if="detail.stats">{{ detail.stats.participantCount }} 人参与</span>
+          </p>
+          <p v-else class="branch-meta">准入版本 {{ detail.versionId }}</p>
+          <p v-if="branchError" class="inline-error" role="alert">{{ branchError }} <button class="text-button" @click="loadBranches">重新读取分支</button></p>
+          <div v-if="tab === 'home'" class="case-actions">
+            <RouterLink v-if="playable" class="button button-primary" :to="{ path: '/configuration', query: { communityTopic: topicId } }">体验这条案例</RouterLink>
+            <button v-if="pendingReviews" class="button button-primary" @click="selectTab('reviews')">待我投票（{{ pendingReviews }}）</button>
+            <button class="button button-light" data-testid="community-join-discussion" @click="selectTab('discussion')">参与讨论</button>
+            <button class="button button-light" data-testid="community-go-contribute" @click="selectTab('contribute')">补充与纠错</button>
+          </div>
         </div>
       </header>
 
@@ -517,7 +547,7 @@ onBeforeUnmount(() => {
           role="tab" :aria-selected="tab === item.key || tab === 'reviews' && item.key === 'contribute'" :data-testid="item.testid" @click="selectTab(item.key)">{{ item.label }}</button>
       </nav>
 
-      <section v-show="tab === 'home'" class="tab-panel" data-testid="community-panel-home">
+      <section v-show="tab === 'home'" class="tab-panel case-overview" data-testid="community-panel-home">
         <section class="configuration-section" data-testid="community-case-info">
           <div class="section-heading">
             <h2>案例信息</h2>
@@ -543,29 +573,31 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section v-if="newsLinks.length" class="configuration-section" data-testid="community-news">
-          <h2>新闻链接</h2>
-          <p class="field-help">仅展示服务端确认可公开的新闻原文链接；其它链接不会自动放开。</p>
-          <ul class="news-list">
-            <li v-for="link in newsLinks" :key="link.id">
-              <a :href="link.url!" target="_blank" rel="noopener noreferrer" data-testid="community-news-link">{{ link.quote || link.url }}</a>
-            </li>
-          </ul>
-        </section>
+        <aside class="case-evidence" aria-label="案例来源与证据">
+          <section v-if="newsLinks.length" class="configuration-section" data-testid="community-news">
+            <h2>新闻链接</h2>
+            <p class="field-help">仅展示服务端确认可公开的新闻原文链接；其它链接不会自动放开。</p>
+            <ul class="news-list">
+              <li v-for="link in newsLinks" :key="link.id">
+                <a :href="link.url!" target="_blank" rel="noopener noreferrer" data-testid="community-news-link">{{ link.quote || link.url }}</a>
+              </li>
+            </ul>
+          </section>
 
-        <section class="configuration-section" data-testid="community-other-evidence">
-          <h2>其他证据</h2>
-          <p class="field-help">社区只接收处理过的摘录：聊天截图保留能说明案情的对话，并遮盖姓名、头像、账号等可识别信息；接口不提供原图或原文件。</p>
-          <ul v-if="otherEvidence.length" class="evidence-list">
-            <li v-for="source in otherEvidence" :key="source.id" data-testid="community-evidence-item">
-              <span class="evidence-type">{{ evidenceTypeText(source.type) }}</span>
-              <p>{{ source.quote }}</p>
-            </li>
-          </ul>
-          <p v-else class="field-help" data-testid="community-evidence-gap">
-            本条案例暂无来源，未核实事实，仅社区讨论；如补充了可核实的材料，会再进入检查与评议。
-          </p>
-        </section>
+          <section class="configuration-section" data-testid="community-other-evidence">
+            <h2>其他证据</h2>
+            <p class="field-help">社区只接收处理过的摘录：聊天截图保留能说明案情的对话，并遮盖姓名、头像、账号等可识别信息；接口不提供原图或原文件。</p>
+            <ul v-if="otherEvidence.length" class="evidence-list">
+              <li v-for="source in otherEvidence" :key="source.id" data-testid="community-evidence-item">
+                <span class="evidence-type">{{ evidenceTypeText(source.type) }}</span>
+                <p>{{ source.quote }}</p>
+              </li>
+            </ul>
+            <p v-else class="field-help" data-testid="community-evidence-gap">
+              本条案例暂无来源，未核实事实，仅社区讨论；如补充了可核实的材料，会再进入检查与评议。
+            </p>
+          </section>
+        </aside>
       </section>
 
       <section v-show="tab === 'discussion'" id="discussion-section" class="tab-panel" data-testid="community-panel-discussion">
@@ -606,6 +638,11 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </section>
+
+      <nav v-show="tab === 'contribute' || tab === 'reviews'" class="case-work-nav" aria-label="共同创作分区">
+        <button class="text-button" :aria-pressed="tab === 'contribute'" @click="selectTab('contribute')">提议与进度</button>
+        <button class="text-button" :aria-pressed="tab === 'reviews'" data-testid="community-tab-reviews" @click="selectTab('reviews')">评议与投票</button>
+      </nav>
 
       <section v-show="tab === 'contribute'" class="tab-panel" data-testid="community-panel-contribute">
         <section class="configuration-section">
@@ -658,90 +695,12 @@ onBeforeUnmount(() => {
         </section>
       </section>
 
-      <section v-show="tab === 'contribute' || tab === 'reviews'" class="configuration-section tab-panel" data-testid="community-contributions">
-        <div class="section-heading">
-          <h2>补充与纠错记录</h2>
-          <button class="text-button" data-testid="community-tab-reviews" @click="selectTab('reviews')">查看待评议方案</button>
-          <button class="text-button" :disabled="progressBusy" data-testid="community-progress-refresh" @click="refreshProgress">
-            {{ progressBusy ? '正在刷新…' : '刷新处理进度与评议' }}
-          </button>
-        </div>
-        <p class="field-help">建议及处理进度在讨论中保留；生成候选后可查看固定版本评议并投票。</p>
-        <p v-if="progressError" class="inline-error" data-testid="community-progress-error" role="alert">{{ progressError }}</p>
-        <p v-if="proposalError" class="inline-error" role="alert">{{ proposalError }}</p>
-        <p v-if="!contributions.length && !progressError" class="field-help" data-testid="community-contributions-empty">还没有补充或纠错建议。</p>
-        <label>提议状态 <select v-model="proposalFilter"><option value="">全部</option><option value="DISCUSSING">讨论中</option><option value="OPEN">投票中</option><option value="ADOPTED">已采纳</option><option value="REJECTED">未采纳</option></select></label>
-        <label>作者编号 <input v-model="authorFilter" /></label>
-        <article v-for="item in visibleContributions" :key="item.contributionId" class="review-card" data-testid="community-contribution">
-          <button class="text-button" @click="openProposal(item)">{{ item.title ?? '查看提议详情' }}</button>
-          <p class="quiet-label">建议 #{{ item.contributionId }} · {{ item.authorId === myId ? '我' : `志愿者 ${item.authorId}` }} · {{ formatShanghai(item.createdAt) }} · 基础版本 {{ item.versionId }}</p>
-          <p class="case-body" data-testid="community-contribution-text">{{ item.text }}</p>
-          <p class="status-hint" data-testid="community-contribution-progress">{{ contributionProgressText(item) }}</p>
-          <button v-for="reviewId in item.reviewIds" :key="reviewId" class="text-button" data-testid="community-contribution-review" @click="openContributionReview(reviewId)">查看评议 #{{ reviewId }}</button>
-        </article>
-        <article v-if="selectedProposal" class="review-card">
-          <h3>{{ selectedProposal.title ?? '提议详情' }}</h3>
-          <p>{{ selectedProposal.text }}</p><p v-if="selectedProposal.reason">{{ selectedProposal.reason }}</p>
-          <p v-if="selectedProposal.processingNote" class="field-help">{{ selectedProposal.processingNote }}</p>
-          <details v-if="selectedProposal.editedText"><summary>提交的完整改稿</summary><p class="case-body">{{ selectedProposal.editedText }}</p></details>
-          <ul v-if="selectedProposal.sources?.length"><li v-for="source in selectedProposal.sources" :key="source.id">
-            <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.quote }}</a><span v-else>{{ source.quote }}</span>
-          </li></ul>
-          <button v-if="selectedProposal.authorId === myId" class="text-button" @click="reviseProposal(selectedProposal)">修订提议</button>
-          <button v-for="relatedId in selectedProposal.relatedIds" :key="relatedId" class="text-button" @click="openProposalById(relatedId)">查看关联提议 #{{ relatedId }}</button>
-          <div v-if="selectedProposal.status === 'SUCCEEDED'">
-            <h4>提议讨论</h4>
-            <p v-for="item in proposalComments" :key="item.commentId">志愿者 {{ item.authorId }} · {{ item.text }}</p>
-            <form @submit.prevent="sendProposalComment">
-              <label>评论或补充依据 <textarea v-model="proposalComment" rows="2" maxlength="16000" /></label>
-              <button class="button button-light" :disabled="commentBusy || !proposalComment.trim()">发表评论</button>
-            </form>
-          </div>
-        </article>
-        <button v-if="contributionCursor" class="button button-light" :disabled="progressBusy" data-testid="community-contributions-more" @click="loadMoreContributions">加载更早建议</button>
-      </section>
-
-      <section v-if="tab === 'branches'" class="configuration-section tab-panel">
-        <h2>案例分支</h2>
-        <ul class="branch-list">
-          <li v-for="{ branch, depth } in branchTree" :key="branch.branchId" :style="{ paddingInlineStart: `${Math.min(depth, 4) * 16}px` }">
-            <button class="text-button" @click="chooseBranch(branch); tab = 'home'">{{ branch.name }}</button>
-            <span> {{ branch.status === 'ACTIVE' ? '正式' : branch.status === 'SUSPENDED' ? '暂停' : '草稿' }}</span>
-            <p v-if="branch.parentRevisionId">从版本 #{{ branch.parentRevisionId }} 分出 · {{ branch.reason }}</p>
-            <p>当前 {{ branch.headRevisionId ? '#' + branch.headRevisionId : '待确认' }} ·
-              观看 {{ branch.watchRevisionId ? '#' + branch.watchRevisionId : '待适配' }} ·
-              反向 {{ branch.reverseRevisionId ? '#' + branch.reverseRevisionId : '待适配' }}</p>
-            <button v-if="branch.parentRevisionId && branch.headRevisionId" class="text-button"
-              @click="compareLeft = branch.parentRevisionId; compareRight = branch.headRevisionId; tab = 'versions'; compareRevisions()">对比分叉前后</button>
-          </li>
-        </ul>
-      </section>
-      <section v-if="tab === 'versions'" class="configuration-section tab-panel">
-        <h2>版本记录</h2>
-        <p v-if="!revisions.length">该分支还没有通过评议的版本。</p>
-        <ol class="branch-list"><li v-for="revision in revisions" :key="revision.revisionId">
-          <strong>版本 {{ revision.revisionNo }}（#{{ revision.revisionId }}）</strong> · {{ formatShanghai(revision.createdAt) }}
-          <p>{{ revision.summary }} <span v-if="revision.authors.length">· {{ revision.authors.join('、') }}</span></p>
-          <p>{{ revision.availableModes.map(applicableModeText).join('、') }} {{ revision.missing.join('、') }}</p>
-          <button class="text-button" @click="openContributionReview(revision.reviewId)">查看票决</button>
-          <button class="text-button" @click="revisionSource = revision.revisionId; editedText = revision.text; editing = true; tab = 'contribute'">以此版本发起修改</button>
-        </li></ol>
-        <button v-if="revisionCursor && activeBranch" class="text-button" @click="loadMoreRevisions">加载更早版本</button>
-        <form class="proposal-fields" @submit.prevent="compareRevisions">
-          <label>起始版本编号 <input v-model.trim="compareLeft" inputmode="numeric" /></label>
-          <label>比较版本编号 <input v-model.trim="compareRight" inputmode="numeric" /></label>
-          <button class="button button-light">比较两个版本</button>
-        </form>
-        <p v-if="compared.length" class="diff-line"><span v-for="(part, i) in compared" :key="i"
-          :class="{ 'diff-del': part.type === 'del', 'diff-ins': part.type === 'ins' }">{{ part.text }}</span></p>
-      </section>
-
       <section v-show="tab === 'reviews'" class="tab-panel" data-testid="community-panel-reviews">
         <section class="configuration-section">
           <div class="section-heading"><h2>固定版本评议</h2><span class="quiet-label">事实与教学改编分别投票</span></div>
           <p class="field-help">评议至少开放 24 小时。每项单独计票，可在开放期内改票或撤票。</p>
           <p v-if="voteError" class="inline-error" data-testid="community-vote-error" role="alert">{{ voteError }}</p>
-          <p v-if="!reviews.length" class="field-help" data-testid="community-reviews-empty">当前没有固定版本评议。建议的处理进度见上方记录，AI 生成具体候选后才会进入评议。</p>
+          <p v-if="!branchReviews.length" class="field-help" data-testid="community-reviews-empty">当前分支还没有评议。AI 生成具体候选后，可以在这里查看并投票。</p>
           <article v-for="review in branchReviews" :id="`community-review-${review.reviewId}`" :key="review.reviewId" class="review-card" data-testid="community-review">
             <header class="review-head">
               <div>
@@ -764,6 +723,7 @@ onBeforeUnmount(() => {
             </p>
             <p v-if="review.applicationStatus === 'APPLIED' || review.publicationStatus === 'PUBLISHED'" class="status-hint" data-testid="community-review-published">
               {{ review.action === 'FORK' ? '分支已成立' : review.action === 'INITIAL' ? '初始案例已确认' : '修改已采纳' }}
+              <button v-if="review.resultRevisionId" class="text-button" @click="showReviewVersions(review)">查看版本记录</button>
               <span v-if="review.resultRevisionId"> · 版本 #{{ review.resultRevisionId }}</span>
             </p>
             <p v-else-if="review.publicationStatus === 'BLOCKED' && !review.applicationStatus" class="inline-error">基础版本已变化，请重新提交评议。</p>
@@ -822,7 +782,86 @@ onBeforeUnmount(() => {
           <button v-if="reviewCursor" class="button button-light" :disabled="reviewsLoading" data-testid="community-reviews-more" @click="loadMoreReviews">加载更早评议</button>
         </section>
       </section>
+
+      <section v-show="tab === 'contribute' || tab === 'reviews'" class="configuration-section tab-panel" data-testid="community-contributions">
+        <div class="section-heading">
+          <h2>提议记录</h2>
+          <button class="text-button" :disabled="progressBusy" data-testid="community-progress-refresh" @click="refreshProgress">
+            {{ progressBusy ? '正在刷新…' : '刷新处理进度与评议' }}
+          </button>
+        </div>
+        <p class="field-help">生成候选后，可以从对应提议进入评议。</p>
+        <p v-if="progressError" class="inline-error" data-testid="community-progress-error" role="alert">{{ progressError }}</p>
+        <p v-if="proposalError" class="inline-error" role="alert">{{ proposalError }}</p>
+        <p v-if="!contributions.length && !progressError" class="field-help" data-testid="community-contributions-empty">还没有补充或纠错建议。</p>
+        <label>提议状态 <select v-model="proposalFilter"><option value="">全部</option><option value="DISCUSSING">讨论中</option><option value="OPEN">投票中</option><option value="ADOPTED">已采纳</option><option value="REJECTED">未采纳</option></select></label>
+        <label>作者编号 <input v-model="authorFilter" /></label>
+        <article v-for="item in visibleContributions" :key="item.contributionId" class="review-card" data-testid="community-contribution">
+          <button class="text-button" @click="openProposal(item)">{{ item.title ?? '查看提议详情' }}</button>
+          <p class="quiet-label">建议 #{{ item.contributionId }} · {{ item.authorId === myId ? '我' : `志愿者 ${item.authorId}` }} · {{ formatShanghai(item.createdAt) }} · 基础版本 {{ item.versionId }}</p>
+          <p class="case-body" data-testid="community-contribution-text">{{ item.text }}</p>
+          <p class="status-hint" data-testid="community-contribution-progress">{{ contributionProgressText(item) }}</p>
+          <button v-for="reviewId in item.reviewIds" :key="reviewId" class="text-button" data-testid="community-contribution-review" @click="openContributionReview(reviewId)">查看评议 #{{ reviewId }}</button>
+        </article>
+        <article v-if="selectedProposal" class="review-card">
+          <h3>{{ selectedProposal.title ?? '提议详情' }}</h3>
+          <p>{{ selectedProposal.text }}</p><p v-if="selectedProposal.reason">{{ selectedProposal.reason }}</p>
+          <p v-if="selectedProposal.processingNote" class="field-help">{{ selectedProposal.processingNote }}</p>
+          <details v-if="selectedProposal.editedText"><summary>提交的完整改稿</summary><p class="case-body">{{ selectedProposal.editedText }}</p></details>
+          <ul v-if="selectedProposal.sources?.length"><li v-for="source in selectedProposal.sources" :key="source.id">
+            <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.quote }}</a><span v-else>{{ source.quote }}</span>
+          </li></ul>
+          <button v-if="selectedProposal.authorId === myId" class="text-button" @click="reviseProposal(selectedProposal)">修订提议</button>
+          <button v-for="relatedId in selectedProposal.relatedIds" :key="relatedId" class="text-button" @click="openProposalById(relatedId)">查看关联提议 #{{ relatedId }}</button>
+          <div v-if="selectedProposal.status === 'SUCCEEDED'">
+            <h4>提议讨论</h4>
+            <p v-for="item in proposalComments" :key="item.commentId">志愿者 {{ item.authorId }} · {{ item.text }}</p>
+            <form @submit.prevent="sendProposalComment">
+              <label>评论或补充依据 <textarea v-model="proposalComment" rows="2" maxlength="16000" /></label>
+              <button class="button button-light" :disabled="commentBusy || !proposalComment.trim()">发表评论</button>
+            </form>
+          </div>
+        </article>
+        <button v-if="contributionCursor" class="button button-light" :disabled="progressBusy" data-testid="community-contributions-more" @click="loadMoreContributions">加载更早建议</button>
+      </section>
+
+      <section v-if="tab === 'branches'" class="configuration-section tab-panel">
+        <h2>案例分支</h2>
+        <ul class="branch-list">
+          <li v-for="{ branch, depth } in branchTree" :key="branch.branchId" :style="{ paddingInlineStart: `${Math.min(depth, 4) * 16}px` }">
+            <button class="text-button" @click="chooseBranch(branch); tab = 'home'">{{ branch.name }}</button>
+            <span> {{ branch.status === 'ACTIVE' ? '正式' : branch.status === 'SUSPENDED' ? '暂停' : '草稿' }}</span>
+            <p v-if="branch.parentRevisionId">从版本 #{{ branch.parentRevisionId }} 分出 · {{ branch.reason }}</p>
+            <p>当前 {{ branch.headRevisionId ? '#' + branch.headRevisionId : '待确认' }} ·
+              观看 {{ branch.watchRevisionId ? '#' + branch.watchRevisionId : '待适配' }} ·
+              反向 {{ branch.reverseRevisionId ? '#' + branch.reverseRevisionId : '待适配' }}</p>
+            <button v-if="branch.parentRevisionId && branch.headRevisionId" class="text-button"
+              @click="compareLeft = branch.parentRevisionId; compareRight = branch.headRevisionId; tab = 'versions'; compareRevisions()">对比分叉前后</button>
+          </li>
+        </ul>
+      </section>
+      <section v-if="tab === 'versions'" id="community-versions" class="configuration-section tab-panel">
+        <h2>版本记录</h2>
+        <p v-if="!revisions.length">该分支还没有通过评议的版本。</p>
+        <ol class="branch-list"><li v-for="revision in revisions" :id="`community-version-${revision.revisionId}`" :key="revision.revisionId">
+          <strong>版本 {{ revision.revisionNo }}（#{{ revision.revisionId }}）</strong> · {{ formatShanghai(revision.createdAt) }}
+          <p>{{ revision.summary }} <span v-if="revision.authors.length">· {{ revision.authors.join('、') }}</span></p>
+          <p>{{ revision.availableModes.map(applicableModeText).join('、') }} {{ revision.missing.join('、') }}</p>
+          <button class="text-button" @click="openContributionReview(revision.reviewId)">查看票决</button>
+          <button class="text-button" @click="revisionSource = revision.revisionId; editedText = revision.text; editing = true; tab = 'contribute'">以此版本发起修改</button>
+        </li></ol>
+        <button v-if="revisionCursor && activeBranch" class="text-button" @click="loadMoreRevisions">加载更早版本</button>
+        <form class="proposal-fields" @submit.prevent="compareRevisions">
+          <label>起始版本编号 <input v-model.trim="compareLeft" inputmode="numeric" /></label>
+          <label>比较版本编号 <input v-model.trim="compareRight" inputmode="numeric" /></label>
+          <button class="button button-light">比较两个版本</button>
+        </form>
+        <p v-if="compared.length" class="diff-line"><span v-for="(part, i) in compared" :key="i"
+          :class="{ 'diff-del': part.type === 'del', 'diff-ins': part.type === 'ins' }">{{ part.text }}</span></p>
+      </section>
+
     </template>
+    <CommunityNotices @open="notice => { if (notice.topicId === topicId) void openContributionReview(notice.reviewId, true) }" />
   </div>
 </template>
 
@@ -831,15 +870,33 @@ onBeforeUnmount(() => {
 .proposal-fields label { display:grid; gap:4px; }
 .proposal-fields label:has(textarea) { width:100%; }
 .branch-list li { border-bottom:1px solid var(--border); padding:8px 0; }
-.community-tabs { flex-wrap:wrap; }
 .review-verification { padding:14px; margin:14px 0; background:var(--ice); border:1px solid var(--border); }
 .review-comparison { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
 .review-comparison section { min-width:0; padding:12px; border:1px solid var(--border); }
 .review-comparison h4 { margin:0 0 8px; }
 .review-comparison p { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow-y:auto; line-height:1.7; margin:0; }
 @media(max-width:700px) { .review-comparison { grid-template-columns:1fr; } }
-.case-hero { border-top: 3px solid var(--navy); background: var(--ice); }
-.case-hero h1 { margin: 6px 0 10px; }
+.community-back { display:inline-block; margin-bottom:12px; font-size:14px; font-weight:700; }
+.community-back:hover { text-decoration:underline; }
+.case-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(16rem,24rem); gap:20px; padding:22px 24px; border-top:3px solid var(--navy); background:var(--surface); }
+.case-hero h1 { margin:4px 0 10px; overflow-wrap:anywhere; }
+.case-kicker { margin:0; color:var(--muted); font-size:13px; }
+.branch-context { align-self:start; padding:14px 16px; background:var(--ice); border-left:3px solid var(--navy); }
+.branch-context label { display:grid; gap:4px; font-weight:700; font-size:14px; }
+.branch-context select { width:100%; min-width:0; padding:6px; border:1px solid var(--border); border-radius:4px; color:var(--ink); background:#fff; }
+.branch-meta { display:flex; flex-wrap:wrap; gap:6px 14px; margin:8px 0; color:var(--muted); font-size:13px; }
+.case-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.case-work-nav { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.case-work-nav button { padding:8px 12px; border:1px solid var(--border); color:#254e70; background:var(--surface); }
+.case-work-nav button[aria-pressed='true'] { background:var(--ice); border-color:var(--navy); color:var(--navy); font-weight:700; }
+.case-overview { display:grid; grid-template-columns:minmax(0,1fr) minmax(16rem,22rem); gap:16px; align-items:start; }
+.case-overview h2 { font-size:20px; }
+.case-info-body .text-button { margin-right:12px; }
+@media (max-width:800px) {
+  .case-hero,.case-overview { grid-template-columns:minmax(0,1fr); }
+  .case-hero { padding:16px; }
+  .case-overview { gap:0; }
+}
 .hero-stats { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 12px; }
 .stat { color: var(--muted); font-size: 14px; }
 .stat strong { color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -847,12 +904,12 @@ onBeforeUnmount(() => {
 .like-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .like-button.liked { border-color: var(--navy); color: var(--navy); }
 .like-button.liked svg { fill: currentColor; }
-.community-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 14px 0 0; }
+.community-tabs { display:flex; flex-wrap:wrap; gap:2px; border-bottom:1px solid var(--border); background:var(--surface); }
 .tab-button { border: 0; background: transparent; padding: 10px 14px; cursor: pointer; color: var(--muted); border-bottom: 3px solid transparent; }
 .tab-button.active { color: var(--navy); border-bottom-color: var(--navy); font-weight: 700; }
 .tab-panel { margin-top: 14px; }
 .case-info-body p { margin: 6px 0; }
-.case-body { white-space: pre-wrap; line-height: 1.75; border-left: 3px solid var(--ice-deep, #cfe0ec); padding-left: 12px; }
+.case-body { white-space: pre-wrap; overflow-wrap:anywhere; line-height: 1.75; border-left: 3px solid var(--ice-deep, #cfe0ec); padding-left: 12px; }
 .news-list, .evidence-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
 .news-list a { color: var(--navy); text-decoration: underline; overflow-wrap: anywhere; }
 .evidence-list li { border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; }

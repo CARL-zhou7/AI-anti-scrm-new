@@ -9,6 +9,7 @@ import {
   type CommunityCase, type CommunityDetail, type ContributionDetailView, type PendingContributionView, type RankView, type ReviewView,
 } from '../api/community'
 import { useAuthStore } from '../stores/auth'
+import { communityExperienceApi } from '../api/communityExperience'
 import { membershipApi } from '../api/membership'
 import { csrf } from '../api/csrf'
 import AppNav from '../components/AppNav.vue'
@@ -109,6 +110,7 @@ async function mountDetail() {
 }
 
 beforeEach(() => {
+  vi.spyOn(communityExperienceApi, 'list').mockResolvedValue([])
   localStorage.clear()
   vi.spyOn(communityApi, 'outcomeGroups').mockResolvedValue([])
   vi.spyOn(communityApi, 'contributions').mockResolvedValue({ items: [] })
@@ -570,11 +572,55 @@ it.each([
   const view = mount(CommunityView, { global: { plugins: [signedIn(), router] } })
   await flushPromises()
   const filters = view.get('[aria-label="按原案例筛选"]').findAll('button')
-  expect(filters.map(button => button.text())).toEqual(['全部', '热门', '最新', '待完善', '待投票', '我参与的'])
+  expect(filters.map(button => button.text())).toEqual(['全部', '热门', '最新'])
+  const personal = view.get('[aria-label="我的案例筛选"]').findAll('button')
+  expect(personal.map(button => button.text())).toEqual(['待完善', '待我投票', '我参与的'])
   expect(filters[0].attributes('aria-pressed')).toBe('true')
   expect(view.findAll('[data-testid="community-item"]')).toHaveLength(cases.length)
   expect(list).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined, 'ALL')
   expect(ranking).toHaveBeenCalledExactlyOnceWith({ category: undefined })
+})
+
+it('discovers types across pages, saves up to 15 shortcuts, and keeps other types selectable', async () => {
+  const discovered = Array.from({ length: 100 }, (_, index) => ({
+    ...sampleCase, topicId: String(index + 100), category: `合成类型 ${index + 1}`,
+  }))
+  const list = vi.spyOn(communityApi, 'list').mockImplementation(async (_type, cursor, _search, _filter, limit) => {
+    if (!limit) return { items: [sampleCase] }
+    return cursor ? { items: discovered.slice(50) } : { items: discovered.slice(0, 50), nextCursor: 'types-page-2' }
+  })
+  vi.spyOn(communityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  const router = await at('/community')
+  const pinia = signedIn()
+  const view = mount(CommunityView, { global: { plugins: [pinia, router] } })
+  const dialog = view.get('dialog')
+  dialog.element.showModal = vi.fn()
+  dialog.element.close = vi.fn()
+  const action = (label: string) => view.findAll('button').find(button => button.text() === label)!
+
+  await action('自定义').trigger('click')
+  await flushPromises()
+  expect(list).toHaveBeenCalledWith(undefined, 'types-page-2', undefined, 'ALL', 100)
+  const boxes = dialog.findAll('input[type="checkbox"]')
+  expect(boxes).toHaveLength(104)
+  for (const box of boxes.slice(4, 15)) await box.setValue(true)
+  await boxes[15].setValue(true)
+  expect(dialog.text()).toContain('已选满 15 个类型')
+  expect((boxes[15].element as HTMLInputElement).checked).toBe(false)
+  await action('保存').trigger('click')
+  expect(view.get('[data-testid="community-type-scroll"]').findAll('button')).toHaveLength(16)
+  expect(JSON.parse(localStorage.getItem('community-pinned-types:7')!)).toHaveLength(15)
+
+  await action('待完善').trigger('click')
+  await action('其他').trigger('click')
+  await dialog.get('input[type="search"]').setValue('合成类型 100')
+  await action('合成类型 100').trigger('click')
+  expect(list).toHaveBeenLastCalledWith('合成类型 100', undefined, undefined, 'NEEDS_WORK')
+  view.unmount()
+
+  const reloaded = mount(CommunityView, { global: { plugins: [pinia, router] } })
+  expect(reloaded.get('[data-testid="community-type-scroll"]').findAll('button')).toHaveLength(16)
+  reloaded.unmount()
 })
 
 it('selects approved case groups by ID independently of discussion pagination', async () => {

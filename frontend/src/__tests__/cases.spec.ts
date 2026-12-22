@@ -62,6 +62,7 @@ it('submits a private text case, sends the amount tri-state and keeps the same r
     .mockResolvedValueOnce({ topicId: '42', versionId: '23', reviewVerdict: 'PENDING', completenessStatus: 'QUEUED' })
   const router = await at('/cases/new')
   const view = mount(SubmitCaseView, { global: { plugins: [signedIn(), router] } })
+  await view.get('[data-testid="case-category"]').setValue('刷单返利诈骗')
   await view.get('[data-testid="case-text"]').setValue('合成投稿正文')
   await view.get('[data-testid="source-add"]').trigger('click')
   await view.get('[data-testid="source-quote"]').setValue('合成摘录')
@@ -86,6 +87,7 @@ it('sends an optional public news link as a dedicated LINK source and refuses an
     .mockResolvedValue({ topicId: '42', versionId: '23', reviewVerdict: 'PENDING', completenessStatus: 'QUEUED' })
   const router = await at('/cases/new')
   const view = mount(SubmitCaseView, { global: { plugins: [signedIn(), router] } })
+  await view.get('[data-testid="case-category"]').setValue('刷单返利诈骗')
   await view.get('[data-testid="case-text"]').setValue('合成投稿正文')
   await view.get('[data-testid="case-news-url"]').setValue('not-a-url')
   await view.get('form').trigger('submit')
@@ -107,6 +109,7 @@ it('blocks an amount that is outside the documented integer range without callin
   const create = vi.spyOn(casesApi, 'create')
   const router = await at('/cases/new')
   const view = mount(SubmitCaseView, { global: { plugins: [signedIn(), router] } })
+  await view.get('[data-testid="case-category"]').setValue('刷单返利诈骗')
   await view.get('[data-testid="case-text"]').setValue('合成投稿正文')
   await view.get('[data-testid="amount-mode"]').setValue('AMOUNT')
   await view.get('[data-testid="amount-value"]').setValue('4294967296')
@@ -236,6 +239,7 @@ it('fills the left form from pasted news through the AI assistant and can undo t
   expect(view.text()).toContain('已提取虚假投资案例')
 
   await view.get('[data-testid="assistant-undo"]').trigger('click')
+  expect((view.get('[data-testid="case-category"]').element as HTMLInputElement).value).toBe('')
   expect((view.get('[data-testid="case-text"]').element as HTMLTextAreaElement).value).toBe('')
   expect(view.find('[data-testid="source-quote"]').exists()).toBe(false)
   expect((view.get('[data-testid="amount-mode"]').element as HTMLSelectElement).value).toBe('UNKNOWN')
@@ -307,7 +311,9 @@ it('saves a local case draft and restores it without submitting', async () => {
   expect(create).not.toHaveBeenCalled()
 
   await view.get('[data-testid="case-text"]').setValue('后来改掉的正文')
+  await view.get('[data-testid="case-category"]').setValue('虚假投资理财诈骗')
   await view.get('[data-testid="case-restore"]').trigger('click')
+  expect((view.get('[data-testid="case-category"]').element as HTMLInputElement).value).toBe('')
   expect((view.get('[data-testid="case-text"]').element as HTMLTextAreaElement).value).toBe('本机草稿合成正文')
   expect(create).not.toHaveBeenCalled()
 })
@@ -319,6 +325,7 @@ it('scopes local drafts to the signed-in account and clears the previous identit
   const pinia = signedIn('7')
   const router = await at('/cases/new')
   const view = mount(SubmitCaseView, { global: { plugins: [pinia, router] } })
+  await view.get('[data-testid="case-category"]').setValue('虚假投资理财诈骗')
   await view.get('[data-testid="case-text"]').setValue('A 账号合成草稿')
   await view.get('[data-testid="case-save"]').trigger('click')
   expect(localStorage.getItem('anti-scam:case-draft:new:v1:user:7')).toContain('A 账号合成草稿')
@@ -326,6 +333,7 @@ it('scopes local drafts to the signed-in account and clears the previous identit
   const auth = useAuthStore(pinia)
   auth.account = { id: '8', username: 'synthetic-8', role: 'USER' }
   await nextTick()
+  expect((view.get('[data-testid="case-category"]').element as HTMLInputElement).value).toBe('')
   expect((view.get('[data-testid="case-text"]').element as HTMLTextAreaElement).value).toBe('')
   expect(view.find('[data-testid="case-restore"]').exists()).toBe(false)
   await view.get('[data-testid="case-text"]').setValue('B 账号合成草稿')
@@ -335,6 +343,7 @@ it('scopes local drafts to the signed-in account and clears the previous identit
   auth.account = { id: '7', username: 'synthetic-7', role: 'USER' }
   await nextTick()
   await view.get('[data-testid="case-restore"]').trigger('click')
+  expect((view.get('[data-testid="case-category"]').element as HTMLInputElement).value).toBe('虚假投资理财诈骗')
   expect((view.get('[data-testid="case-text"]').element as HTMLTextAreaElement).value).toBe('A 账号合成草稿')
   await view.get('form').trigger('submit')
   await flushPromises()
@@ -371,6 +380,7 @@ it('attaches the transcript id when the left body used a voice transcript', asyn
   const view = mount(SubmitCaseView, {
     global: { plugins: [signedIn(), router], stubs: { VoiceRecorder: VoiceRecorderStub } },
   })
+  await view.get('[data-testid="case-category"]').setValue('刷单返利诈骗')
   await view.get('[data-testid="fake-voice"]').trigger('click')
   await flushPromises()
   await view.get('form').trigger('submit')
@@ -395,13 +405,18 @@ it('inserts a voice transcript into the revision body without replacing unselect
   expect(view.get('[data-testid="body-voice-status"]').text()).toContain('选区之外')
 })
 
-it('accepts an AI-extracted scenario name that is not one of the common presets', async () => {
+it('starts with an empty scenario and requires it before submission', async () => {
+  const create = vi.spyOn(casesApi, 'create')
   const router = await at('/cases/new')
   const view = mount(SubmitCaseView, { global: { plugins: [signedIn(), router] } })
   const input = view.get('[data-testid="case-category"]').element as HTMLInputElement
-  expect(input.value).toBe('刷单返利诈骗')
-  await view.get('[data-testid="case-category"]').setValue('冒充公检法诈骗')
-  expect(input.value).toBe('冒充公检法诈骗')
+  expect(input.value).toBe('')
+  await view.get('[data-testid="case-text"]').setValue('合成投稿正文')
+  await view.get('form').trigger('submit')
+  expect(view.get('[data-testid="case-error"]').text()).toContain('请填写 2–32 个字符的诈骗场景')
+  expect(create).not.toHaveBeenCalled()
+  await view.get('[data-testid="case-category"]').setValue('冒充社区工作人员诈骗')
+  expect(input.value).toBe('冒充社区工作人员诈骗')
 })
 
 it('puts the compact microphone immediately left of the analyze action', async () => {

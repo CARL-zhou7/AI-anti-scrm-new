@@ -18,4 +18,10 @@ export const membershipApi = {
   change(userId: string, status: Status, reason: string, expectedVersion: string) {
     return http.put<Membership & { status: Status }>(`/admin/users/${userId}/volunteer`, { status, reason, expectedVersion })
   },
+  resetPassword(userId: string, password: string, confirmPassword: string) {
+    return http.put<void>(`/admin/users/${userId}/password`, { password, confirmPassword })
+  },
+  removeUser(userId: string) {
+    return http.remove<void>(`/admin/users/${userId}`)
+  },
 }

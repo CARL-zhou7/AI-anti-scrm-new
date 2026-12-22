@@ -180,7 +180,12 @@ public final class SimulationViews {
 
     public record StartRequest(String startRequestId, String scenarioId, String scammerProfileId, String victimProfileId,
             com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing,
-            com.aiscam.antiscam.simulation.domain.SimulationMode mode) {
+            com.aiscam.antiscam.simulation.domain.SimulationMode mode, String communityExperienceId) {
+        public StartRequest(String key, String scenarioId, String scammerId, String victimId,
+                com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing,
+                com.aiscam.antiscam.simulation.domain.SimulationMode mode) {
+            this(key, scenarioId, scammerId, victimId, timing, mode, null);
+        }
         public StartRequest(String key, String scenarioId, String scammerId, String victimId,
                 com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing) {
             this(key, scenarioId, scammerId, victimId, timing, null);

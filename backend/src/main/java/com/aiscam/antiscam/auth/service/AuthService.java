@@ -40,7 +40,7 @@ public class AuthService {
         String username = Username.normalize(rawUsername);
         Username.validate(username);
         PasswordPolicy.validate(password);
-        var user = users.findByUsernameKey(Username.key(username));
+        var user = users.findByUsernameKey(Username.key(username)).filter(account -> !account.isDeleted());
         boolean matches = encoder.matches(password, user.map(User::getPasswordHash).orElse(dummyHash));
         if (user.isEmpty() || !matches) {
             throw new ApiException(401, "INVALID_CREDENTIALS", "账号或密码错误");

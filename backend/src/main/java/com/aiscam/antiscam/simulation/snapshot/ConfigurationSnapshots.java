@@ -1,6 +1,7 @@
 package com.aiscam.antiscam.simulation.snapshot;
 
 import com.aiscam.antiscam.content.domain.*;
+import com.aiscam.antiscam.community.CommunityExperienceService;
 import com.aiscam.antiscam.content.web.dto.AvatarRef;
 import com.aiscam.antiscam.content.web.dto.ScammerView;
 import com.aiscam.antiscam.content.web.dto.ScenarioView;
@@ -41,6 +42,10 @@ public class ConfigurationSnapshots {
     }
 
     public String scenario(FraudScenario s) {
+        return scenario(s, null);
+    }
+
+    public String scenario(FraudScenario s, CommunityExperienceService.Scene scene) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", s.getId().toString());
         m.put("scenario_code", s.getScenarioCode().name());
@@ -48,7 +53,18 @@ public class ConfigurationSnapshots {
         m.put("description", s.getDescription());
         m.put("row_version", s.getRowVersion());
         m.put("focus", s.getScenarioCode().focus());
+        if (scene != null) {
+            m.put("community_experience_id", scene.experience().id());
+            m.put("name", scene.experience().title());
+            m.put("description", scene.experience().introduction());
+            m.put("focus", "社区案例");
+            m.put("community_reference", scene.reference());
+        }
         return write(m);
+    }
+
+    public String communityExperienceId(String scenarioSnapshot) {
+        return scenarioSnapshot == null ? null : read(scenarioSnapshot).path("community_experience_id").asText(null);
     }
 
     public String scammer(ScammerProfile p) {

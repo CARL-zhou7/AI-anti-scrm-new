@@ -15,7 +15,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const currentUserId = computed(() => auth.account?.id ?? '')
 const identityEpoch = ref(0)
-const category = ref<Category>(categories[0].value)
+const category = ref<Category>('')
 const text = ref('')
 const textEl = ref<HTMLTextAreaElement | null>(null)
 const sources = ref<SourceInput[]>([])
@@ -61,7 +61,7 @@ function readSavedDraft(userId: string): SavedDraft | null {
     if (typeof value.text !== 'string' || typeof value.savedAt !== 'string') return null
     const validModes: AmountMode[] = ['UNKNOWN', 'ZERO', 'AMOUNT']
     const restoredCategory = typeof value.category === 'string' && value.category.trim().length >= 2
-      && value.category.trim().length <= 32 ? value.category.trim() : categories[0].value
+      && value.category.trim().length <= 32 ? value.category.trim() : ''
     return {
       category: restoredCategory,
       text: value.text,
@@ -169,7 +169,7 @@ const filled = ref(false)
 let nextMessageId = 1
 
 function clearPageState() {
-  category.value = categories[0].value
+  category.value = ''
   text.value = ''
   sources.value = []
   newsUrl.value = ''

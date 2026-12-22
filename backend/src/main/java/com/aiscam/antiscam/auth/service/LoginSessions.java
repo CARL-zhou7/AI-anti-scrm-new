@@ -1,12 +1,15 @@
 package com.aiscam.antiscam.auth.service;
 
 import com.aiscam.antiscam.auth.domain.UserRole;
+import com.aiscam.antiscam.auth.domain.UserRepository;
 import com.aiscam.antiscam.auth.web.dto.Account;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ApplicationListener;
 import org.springframework.security.authentication.event.LogoutSuccessEvent;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.DeferredSecurityContext;
 import org.springframework.security.core.context.SecurityContext;
@@ -39,8 +42,12 @@ public class LoginSessions implements SecurityContextRepository, CsrfTokenReposi
     private final Scope user = new Scope("");
     private final Scope admin = new Scope("_ADMIN");
     private final ApplicationEventPublisher events;
+    private final ObjectProvider<UserRepository> users;
 
-    public LoginSessions(ApplicationEventPublisher events) { this.events = events; }
+    public LoginSessions(ApplicationEventPublisher events, ObjectProvider<UserRepository> users) {
+        this.events = events;
+        this.users = users;
+    }
 
     private Scope scope(HttpServletRequest request) {
         String path = request.getServletPath().isEmpty() ? request.getRequestURI() : request.getServletPath();
@@ -68,11 +75,26 @@ public class LoginSessions implements SecurityContextRepository, CsrfTokenReposi
     public boolean expired(HttpServletRequest request) {
         var session = request.getSession(false);
         if (session == null) return false;
-        var info = scope(request).registry.getSessionInformation(session.getId());
+        Scope target = scope(request);
+        Authentication auth = target.contexts.loadDeferredContext(request).get().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Account account && account.role() == UserRole.USER) {
+            var repository = users.getIfAvailable();
+            if (repository != null && repository.isSessionRevoked(Long.parseLong(account.id()), account.authVersion())) return true;
+        }
+        var info = target.registry.getSessionInformation(session.getId());
         if (info == null) return false;
         if (info.isExpired()) return true;
         info.refreshLastRequest();
         return false;
+    }
+
+    public void revokeUser(Account previousIdentity) {
+        var active = user.registry.getAllSessions(previousIdentity, false);
+        active.forEach(SessionInformation::expireNow);
+        if (!active.isEmpty()) {
+            events.publishEvent(new LogoutSuccessEvent(
+                    UsernamePasswordAuthenticationToken.authenticated(previousIdentity, null, List.of())));
+        }
     }
 
     /** @return whether the browser session was invalidated and its cookie can be cleared. */

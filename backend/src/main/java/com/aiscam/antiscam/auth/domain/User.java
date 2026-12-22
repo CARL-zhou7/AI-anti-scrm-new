@@ -18,6 +18,10 @@ public class User {
     private UserRole role;
     @Column(name = "created_at", nullable = false, updatable = false, columnDefinition = "datetime(3)")
     private Instant createdAt;
+    @Column(name = "deleted_at", columnDefinition = "datetime(3)")
+    private Instant deletedAt;
+    @Column(name = "auth_version", nullable = false)
+    private long authVersion;
 
     protected User() {}
 
@@ -32,4 +36,16 @@ public class User {
     public String getUsername() { return username; }
     public String getPasswordHash() { return passwordHash; }
     public UserRole getRole() { return role; }
+    public long getAuthVersion() { return authVersion; }
+    public boolean isDeleted() { return deletedAt != null; }
+
+    public void resetPassword(String encodedPassword) {
+        passwordHash = encodedPassword;
+        authVersion++;
+    }
+
+    public void removeAccess(Instant now) {
+        deletedAt = now;
+        authVersion++;
+    }
 }

@@ -69,7 +69,8 @@ public class MembershipService {
             throw new ApiException(422, "VALIDATION_FAILED", "请检查资格状态、变更原因和版本");
         }
         // The account exists even before the first grant, so concurrent creators lock the same row.
-        users.lockById(userId).filter(user -> user.getRole() == UserRole.USER).orElseThrow(ApiException::notFound);
+        users.lockById(userId).filter(user -> user.getRole() == UserRole.USER && !user.isDeleted())
+                .orElseThrow(ApiException::notFound);
         Membership before = current(userId);
         if (!before.version().equals(input.expectedVersion())) throw conflict();
         long version = Long.parseLong(before.version());
