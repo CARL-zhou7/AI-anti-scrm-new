@@ -67,9 +67,11 @@ public class ConfigurationSnapshots {
         return scenarioSnapshot == null ? null : read(scenarioSnapshot).path("community_experience_id").asText(null);
     }
 
-    public String scammer(ScammerProfile p) {
-        Map<String, Object> m = common(p.getId(), p.getRowVersion(), p.getName(), p.getAvatarKey(), p.getSpeakingAvatarKey(),
+    public String scammer(ScammerProfile p, String stageRole) {
+        Map<String, Object> m = common(p.getId(), p.getRowVersion(), stageRole == null ? p.getName() : stageRole,
+                p.getAvatarKey(), p.getSpeakingAvatarKey(),
                 p.getAge(), p.getGender(), p.getIdentity(), p.getDescription());
+        if (stageRole != null) m.put("stage_role", stageRole);
         m.put("fraud_experience", p.getFraudExperience().name());
         m.put("speech_skill", p.getSpeechSkill().name());
         m.put("manipulation_skill", p.getManipulationSkill().name());

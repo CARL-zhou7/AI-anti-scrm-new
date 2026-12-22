@@ -190,7 +190,9 @@ onUnmounted(() => { version++; clearTimeout(timer) })
           <h2>逐轮防范观察</h2>
           <article v-for="round in reverseReport.rounds" :key="round.roundNo" class="round-risk">
             <h3>第 {{ round.roundNo }} 轮</h3><p>{{ round.observation }}</p>
-            <details><summary>查看本轮对话</summary><p>你：{{ round.traineeLine }}</p><p>AI 人物：{{ round.victimLine }}</p></details>
+            <details><summary>查看本轮对话</summary><p>你：{{ round.traineeLine }}</p>
+              <p v-if="round.traineeAction">动作：{{ round.traineeAction }}</p><p>AI 人物：{{ round.victimLine }}</p>
+            </details>
           </article>
         </section>
       </template>

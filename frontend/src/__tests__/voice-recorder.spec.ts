@@ -82,6 +82,28 @@ it('does not upload when the user cancels the recording', async () => {
   expect(wrapper.text()).toContain('已取消录音')
 })
 
+it('ignores a cancelled upload even if it finishes during the next recording', async () => {
+  let finishUpload!: (value: Awaited<ReturnType<typeof http.postForm>>) => void
+  const postForm = vi.spyOn(http, 'postForm').mockImplementationOnce(
+    () => new Promise(resolve => { finishUpload = resolve }),
+  )
+  const wrapper = mount(VoiceRecorder, { props: { purpose: 'REVERSE', maxSeconds: 60 } })
+  await wrapper.get('[data-testid="voice-start"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="voice-clock"]').text()).toContain('01:00')
+  await wrapper.get('[data-testid="voice-stop"]').trigger('click')
+  expect((postForm.mock.calls[0][1] as FormData).get('purpose')).toBe('REVERSE')
+  await wrapper.get('[data-testid="voice-cancel-wait"]').trigger('click')
+  await wrapper.get('[data-testid="voice-start"]').trigger('click')
+  await flushPromises()
+
+  finishUpload({ status: 'READY', transcriptId: '9', text: '已经取消的旧录音' })
+  await flushPromises()
+  expect(wrapper.emitted('transcribed')).toBeUndefined()
+  expect(wrapper.find('[data-testid="voice-stop"]').exists()).toBe(true)
+  wrapper.unmount()
+})
+
 it('shows a clear failure when ASR is not configured', async () => {
   vi.spyOn(http, 'postForm').mockResolvedValue({
     transcriptId: '9', status: 'FAILED', expiresAt: '2026-12-09T00:00:00Z', errorCode: 'ASR_NOT_CONFIGURED',

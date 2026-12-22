@@ -1,25 +1,40 @@
 <script setup lang="ts">
-import type { Configuration } from '../../api/types'
-import type { DirectorView } from '../../simulation/performanceDirector'
+import { computed } from 'vue'
+import type { Configuration, LiveMessage, Speaker } from '../../api/types'
+import type { Bubble, DirectorView } from '../../simulation/performanceDirector'
 import { stagePortrait } from '../../simulation/stagePortrait'
 import StageCharacter from './StageCharacter.vue'
 import SpeechBubble from './SpeechBubble.vue'
 // Fixed positions: scammer always left, victim always right, regardless of who is speaking.
-defineProps<{ configuration: Configuration; view: DirectorView }>()
+const props = defineProps<{ configuration: Configuration; view: DirectorView; previousMessages?: LiveMessage[] }>()
 defineEmits<{ mediaError: [] }>()
+
+const previous = computed(() => {
+  if (props.view.bubbles.SCAMMER || props.view.bubbles.VICTIM) return []
+  return (props.previousMessages ?? []).filter(m => m.roundNo === props.view.roundNo - 1 && m.presentationStatus === 'COMPLETED')
+})
+const bubbles = computed(() => {
+  if (!previous.value.length) return props.view.bubbles
+  const result: Partial<Record<Speaker, Bubble>> = {}
+  for (const m of previous.value) {
+    result[m.speaker] = { messageId: m.id, roundNo: m.roundNo, content: m.content, actionText: m.actionText,
+      visible: Array.from(m.content).length, done: true }
+  }
+  return result
+})
 </script>
 
 <template>
   <section class="stage-shell" data-testid="simulation-stage" aria-label="双方对话舞台">
     <header class="stage-heading">
       <strong>{{ view.roundNo ? `第 ${view.roundNo} 轮对话` : '情景对话' }}</strong>
-      <span>线上消息</span>
+      <span>{{ previous.length ? `第 ${previous[0]!.roundNo} 轮回顾` : '线上消息' }}</span>
     </header>
     <div class="stage">
       <div class="side left">
-        <div v-if="view.bubbles.SCAMMER" class="bubble-slot">
+        <div v-if="bubbles.SCAMMER" class="bubble-slot">
           <span class="speaker">{{ configuration.scammer.name }} / 骗子<span v-if="view.speaking === 'SCAMMER'"> · 正在说话</span></span>
-          <SpeechBubble :bubble="view.bubbles.SCAMMER" side="left" />
+          <SpeechBubble :bubble="bubbles.SCAMMER" side="left" />
         </div>
         <div class="shot">
           <StageCharacter :name="configuration.scammer.name" :closed-url="configuration.scammer.avatar.url" :open-url="configuration.scammer.speakingAvatar.url" :sprite-url="stagePortrait(configuration.scammer)"
@@ -31,9 +46,9 @@ defineEmits<{ mediaError: [] }>()
         <span class="pulse" />
       </div>
       <div class="side right">
-        <div v-if="view.bubbles.VICTIM" class="bubble-slot">
+        <div v-if="bubbles.VICTIM" class="bubble-slot">
           <span class="speaker">{{ configuration.victim.name }} / 受害者<span v-if="view.speaking === 'VICTIM'"> · 正在说话</span></span>
-          <SpeechBubble :bubble="view.bubbles.VICTIM" side="right" />
+          <SpeechBubble :bubble="bubbles.VICTIM" side="right" />
         </div>
         <div class="shot">
           <StageCharacter :name="configuration.victim.name" :closed-url="configuration.victim.avatar.url" :open-url="configuration.victim.speakingAvatar.url" :sprite-url="stagePortrait(configuration.victim)"
@@ -60,6 +75,7 @@ defineEmits<{ mediaError: [] }>()
 .shot > :deep(.character) { align-self:flex-start; margin-inline-start:clamp(0px,4vw,58px); }
 .right .shot > :deep(.character) { align-self:flex-end; margin-inline-start:0; margin-inline-end:clamp(0px,4vw,58px); }
 .shot > :deep(.character.cinematic),.right .shot > :deep(.character.cinematic) { width:min(100%,320px,32vh); margin-inline:0; }
+.reverse-stage .shot :deep(figcaption) { max-width:100%; overflow-wrap:anywhere; }
 .side:has(.cinematic) .bubble-slot { position:relative; z-index:1; margin-top:-26px; }
 .side:has(.bubble-slot) .shot :deep(figcaption) { display:none; }
 .bubble-slot { display:grid; align-content:end; min-width:0; }
@@ -83,6 +99,7 @@ defineEmits<{ mediaError: [] }>()
   .right .shot { justify-content:end; }
   .shot > :deep(.character),.right .shot > :deep(.character) { align-self:end; width:min(100%,260px,100cqh); margin-inline:0; }
   .shot > :deep(.character.cinematic),.right .shot > :deep(.character.cinematic) { width:min(100%,340px,100cqh); }
+  .reverse-stage .side { grid-template-columns:minmax(0,1fr); }
   .shot :deep(.frames) { width:100%; }
   .shot :deep(figcaption) { position:absolute; bottom:0; }
   .side .bubble-slot,.side:has(.cinematic) .bubble-slot { grid-row:2; grid-template-rows:auto 1fr; margin-top:0; }

@@ -678,17 +678,25 @@ it('keeps the legacy discussion entry when approved outcome groups fail to load'
 
 it('keeps merged routes and restricts the community nav and direct entry to active volunteers', async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-  const pinia = signedIn()
+  const pinia = signedIn('6')
   const auth = useAuthStore()
   auth.ready = true
-  vi.spyOn(membershipApi, 'mine').mockImplementation(async () => ({
-    userId: auth.account!.id,
-    status: auth.account!.id === '7' ? 'ACTIVE' : 'SUSPENDED',
-    version: '1',
-  }))
+  const membership = vi.spyOn(membershipApi, 'mine')
+    .mockResolvedValue({ userId: '6', status: 'NONE', version: '0' })
   await appRouter.push('/home')
   const view = mount(AppNav, { global: { plugins: [pinia, appRouter] } })
   try {
+    await flushPromises()
+    expect(view.get('nav').text()).not.toContain('志愿者社区')
+    await appRouter.push('/community')
+    expect(appRouter.currentRoute.value.path).toBe('/home')
+    await appRouter.push('/community/cases/42')
+    expect(appRouter.currentRoute.value.path).toBe('/home')
+    await appRouter.push('/cases')
+    expect(appRouter.currentRoute.value.path).toBe('/cases')
+
+    membership.mockResolvedValue({ userId: '7', status: 'ACTIVE', version: '1' })
+    auth.account = { id: '7', username: 'synthetic-7', role: 'USER' }
     await flushPromises()
     expect(view.get('[data-testid="nav-community"]').attributes('href')).toBe('/community')
     expect(view.find('a[href="/me"]').exists()).toBe(true)
@@ -696,9 +704,10 @@ it('keeps merged routes and restricts the community nav and direct entry to acti
     expect(appRouter.currentRoute.value.path).toBe('/community/cases/42')
     await appRouter.push('/configuration/reverse')
     expect(appRouter.currentRoute.value.path).toBe('/configuration/reverse')
+    membership.mockResolvedValue({ userId: '8', status: 'SUSPENDED', version: '2' })
     auth.account = { id: '8', username: 'synthetic-8', role: 'USER' }
     await flushPromises()
-    expect(view.find('[data-testid="nav-community"]').exists()).toBe(false)
+    expect(view.get('nav').text()).not.toContain('志愿者社区')
     await appRouter.push('/community/cases/42')
     expect(appRouter.currentRoute.value.path).toBe('/home')
   } finally {

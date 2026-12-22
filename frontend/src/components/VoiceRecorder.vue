@@ -27,13 +27,17 @@ const props = withDefaults(defineProps<{
   showMessage: true,
 })
 
-const helpText = '录音只保存在私有存储，仅本人可用；最长 5 分钟、不超过 10 MiB，转写草稿 24 小时有效。转写只写入可编辑文本，不会自动发送或提交。'
+const maxDuration = computed(() => Math.max(10, Math.min(props.maxSeconds, 300)))
+const durationLabel = computed(() => maxDuration.value === 300 ? '5 分钟' : `${maxDuration.value} 秒`)
+const helpText = computed(() => `录音只保存在私有存储，仅本人可用；最长 ${durationLabel.value}、不超过 10 MiB，转写草稿 24 小时有效。转写只写入可编辑文本，不会自动发送或提交。`)
 
 const text = defineModel<string>('text', { default: '' })
 const emit = defineEmits<{
   transcribed: [text: string]
   accepted: [text: string, transcriptId: string]
   status: [message: string]
+  activity: [active: boolean]
+  recording: []
 }>()
 
 const phase = ref<Phase>('idle')
@@ -44,9 +48,13 @@ const isRecording = computed(() => phase.value === 'recording')
 const canStart = computed(() => phase.value === 'idle' && !isBusy.value)
 
 watch(message, value => emit('status', value))
+watch(phase, value => {
+  emit('activity', value !== 'idle')
+  if (value === 'recording') emit('recording')
+})
 
 const MAX_BYTES = 10 * 1024 * 1024
-const MAX_MILLIS = computed(() => Math.max(10, Math.min(props.maxSeconds, 300)) * 1000)
+const MAX_MILLIS = computed(() => maxDuration.value * 1000)
 
 let recorder: MediaRecorder | null = null
 let stream: MediaStream | null = null
@@ -54,51 +62,51 @@ let chunks: Blob[] = []
 let startedAt = 0
 let tick: number | undefined
 let poll: number | undefined
-let cancelled = false
+let attempt = 0
 
 function start() {
   if (!canStart.value) return
   message.value = ''
   elapsed.value = 0
-  cancelled = false
+  chunks = []
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     fail('当前浏览器不支持录音，请继续使用文字输入。')
     return
   }
   phase.value = 'requesting'
-  void requestMicrophone()
+  message.value = '请允许麦克风权限以开始录音。'
+  void requestMicrophone(++attempt)
 }
 
-async function requestMicrophone() {
+async function requestMicrophone(recordingAttempt: number) {
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    if (cancelled) {
-      stopTracks()
-      phase.value = 'idle'
+    const input = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (recordingAttempt !== attempt) {
+      input.getTracks().forEach(track => track.stop())
       return
     }
+    stream = input
     const mimeType = pickMime()
     recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
     recorder.ondataavailable = event => {
-      if (event.data && event.data.size > 0) chunks.push(event.data)
+      if (recordingAttempt === attempt && event.data && event.data.size > 0) chunks.push(event.data)
     }
-    recorder.onstop = () => { void finish() }
-    recorder.onerror = () => fail('录音失败，请检查麦克风后重试；原有文字没有改变。')
+    recorder.onstop = () => { void finish(recordingAttempt) }
+    recorder.onerror = () => {
+      if (recordingAttempt === attempt) fail('录音失败，请检查麦克风后重试；原有文字没有改变。')
+    }
     startedAt = Date.now()
     recorder.start(500)
     phase.value = 'recording'
-    message.value = '正在录音。最多 5 分钟；停止后会自动上传并转写。'
+    message.value = `正在录音。最多 ${durationLabel.value}；停止后会自动上传并转写。`
     tick = window.setInterval(() => {
       elapsed.value = Math.floor((Date.now() - startedAt) / 1000)
       if (Date.now() - startedAt >= MAX_MILLIS.value) {
-        message.value = '已达到 5 分钟上限，正在停止并转写…'
         stop()
       }
     }, 500)
   } catch (cause) {
-    stopTracks()
-    phase.value = 'idle'
-    fail(microphoneMessage(cause))
+    if (recordingAttempt === attempt) fail(microphoneMessage(cause))
   }
 }
 
@@ -116,7 +124,7 @@ function stop() {
 }
 
 function cancel() {
-  cancelled = true
+  attempt++
   clearTick()
   clearPoll()
   if (recorder && phase.value === 'recording') {
@@ -128,7 +136,7 @@ function cancel() {
 }
 
 function cancelWait() {
-  cancelled = true
+  attempt++
   clearPoll()
   phase.value = 'idle'
   message.value = '已取消等待转写，原有文字没有改变。'
@@ -139,10 +147,10 @@ function clearTranscript() {
   message.value = '已清除转写文字，原有正文没有改变。'
 }
 
-async function finish() {
+async function finish(recordingAttempt: number) {
+  if (recordingAttempt !== attempt) return
   const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' })
   chunks = []
-  if (cancelled) return
   if (blob.size === 0) {
     fail('没有录到声音，请检查麦克风后重试；原有文字没有改变。')
     return
@@ -152,7 +160,7 @@ async function finish() {
     return
   }
   if (Date.now() - startedAt > MAX_MILLIS.value + 2000) {
-    fail('录音超过 5 分钟上限，请缩短录音；原有文字没有改变。')
+    fail(`录音超过 ${durationLabel.value}上限，请缩短录音；原有文字没有改变。`)
     return
   }
   const form = new FormData()
@@ -162,7 +170,7 @@ async function finish() {
   phase.value = 'uploading'
   try {
     const created = await http.postForm<Transcript>('/voice-transcripts', form)
-    if (cancelled) return
+    if (recordingAttempt !== attempt) return
     if (created.status === 'READY') {
       accept(created.text, created.transcriptId)
       return
@@ -173,22 +181,22 @@ async function finish() {
     }
     phase.value = 'transcribing'
     message.value = '录音已上传，正在等待转写结果…'
-    schedulePoll(created.transcriptId, Date.now() + 120_000)
+    schedulePoll(created.transcriptId, Date.now() + 120_000, recordingAttempt)
   } catch (cause) {
-    fail(cause instanceof ApiError ? uploadError(cause) : '录音上传失败，请稍后重试；原有文字没有改变。')
+    if (recordingAttempt === attempt)
+      fail(cause instanceof ApiError ? uploadError(cause) : '录音上传失败，请稍后重试；原有文字没有改变。')
   }
 }
 
-function schedulePoll(transcriptId: string, deadline: number) {
-  if (cancelled) return
-  poll = window.setTimeout(() => { void pollTranscript(transcriptId, deadline) }, 1000)
+function schedulePoll(transcriptId: string, deadline: number, recordingAttempt: number) {
+  poll = window.setTimeout(() => { void pollTranscript(transcriptId, deadline, recordingAttempt) }, 1000)
 }
 
-async function pollTranscript(transcriptId: string, deadline: number) {
-  if (cancelled) return
+async function pollTranscript(transcriptId: string, deadline: number, recordingAttempt: number) {
+  if (recordingAttempt !== attempt) return
   try {
     const result = await http.get<Transcript>(`/voice-transcripts/${encodeURIComponent(transcriptId)}`)
-    if (cancelled) return
+    if (recordingAttempt !== attempt) return
     if (result.status === 'READY') {
       accept(result.text, result.transcriptId)
       return
@@ -201,8 +209,9 @@ async function pollTranscript(transcriptId: string, deadline: number) {
       fail('转写等待超时，请稍后重试或继续使用文字输入；原有文字没有改变。')
       return
     }
-    schedulePoll(transcriptId, deadline)
+    schedulePoll(transcriptId, deadline, recordingAttempt)
   } catch (cause) {
+    if (recordingAttempt !== attempt) return
     if (cause instanceof ApiError && cause.status === 409) {
       fail('语音转写草稿已过期，请重新录制或继续使用文字输入；原有文字没有改变。')
       return
@@ -211,7 +220,7 @@ async function pollTranscript(transcriptId: string, deadline: number) {
       fail('转写等待超时，请稍后重试或继续使用文字输入；原有文字没有改变。')
       return
     }
-    schedulePoll(transcriptId, deadline)
+    schedulePoll(transcriptId, deadline, recordingAttempt)
   }
 }
 
@@ -229,8 +238,10 @@ function accept(value: string | null | undefined, transcriptId: string) {
 }
 
 function fail(reason: string) {
+  attempt++
   clearTick()
   clearPoll()
+  stopTracks()
   phase.value = 'idle'
   message.value = reason
 }
@@ -308,7 +319,7 @@ function clock(value: number) {
 }
 
 onBeforeUnmount(() => {
-  cancelled = true
+  attempt++
   clearTick()
   clearPoll()
   if (recorder && phase.value === 'recording') {
@@ -323,7 +334,7 @@ onBeforeUnmount(() => {
     <template v-if="!compact">
       <div class="voice-head">
         <strong>{{ label }}</strong>
-        <span v-if="isRecording" class="voice-clock" data-testid="voice-clock">{{ clock(elapsed) }} / {{ clock(maxSeconds) }}</span>
+        <span v-if="isRecording" class="voice-clock" data-testid="voice-clock">{{ clock(elapsed) }} / {{ clock(maxDuration) }}</span>
         <span v-else-if="isBusy" class="voice-clock">处理中…</span>
       </div>
       <p class="field-help">{{ helpText }}</p>
@@ -345,13 +356,13 @@ onBeforeUnmount(() => {
       <button v-if="isRecording" type="button"
         :class="compact ? 'button button-primary compact-action' : 'button button-primary'"
         data-testid="voice-stop" @click="stop">停止并转写</button>
-      <button v-if="isRecording" type="button"
+      <button v-if="phase === 'requesting' || isRecording" type="button"
         :class="compact ? 'button button-light compact-action' : 'button button-light'"
         data-testid="voice-cancel" @click="cancel">取消录音</button>
       <button v-if="isBusy" type="button"
         :class="compact ? 'button button-light compact-action' : 'button button-light'"
         data-testid="voice-cancel-wait" @click="cancelWait">取消等待</button>
-      <span v-if="compact && isRecording" class="voice-clock" data-testid="voice-clock">{{ clock(elapsed) }} / {{ clock(maxSeconds) }}</span>
+      <span v-if="compact && isRecording" class="voice-clock" data-testid="voice-clock">{{ clock(elapsed) }} / {{ clock(maxDuration) }}</span>
       <span v-else-if="compact && isBusy" class="voice-clock">处理中…</span>
     </div>
     <p v-if="message && showMessage" :class="['field-help', 'voice-message', { 'voice-message-compact': compact }]" data-testid="voice-message" role="status">{{ message }}</p>

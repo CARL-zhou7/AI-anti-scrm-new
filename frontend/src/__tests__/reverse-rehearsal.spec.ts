@@ -11,6 +11,7 @@ import { reportApi } from '../api/report'
 import type { Configuration, LiveMessage, ReportView, SimulationState } from '../api/types'
 import * as audioTracks from '../simulation/audioTrack'
 import ReverseTurnPanel from '../components/simulation/ReverseTurnPanel.vue'
+import VoiceRecorder from '../components/VoiceRecorder.vue'
 
 const common = { id: '1', age: 31, gender: '女', identity: '虚构人物', description: '可以核实或拒绝',
   contextTime: '', contextPlace: '', currentState: '',
@@ -18,7 +19,17 @@ const common = { id: '1', age: 31, gender: '女', identity: '虚构人物', desc
 const configuration: Configuration = {
   scenario: { id: '1', code: 'TASK_REBATE', name: '任务返利', description: '虚构情景', focus: '' },
   scammer: { ...common, name: '联络人', fraudExperience: 'LOW', speechSkill: 'LOW', manipulationSkill: 'LOW', behaviorTraits: '' },
-  victim: { ...common, name: '来访者', antiFraudAwareness: 'HIGH', riskTendency: 'LOW', personalityTraits: '' },
+  victim: { ...common, name: '来访者', identity: '小型商店经营者', familyStatus: '与家人共同生活',
+    currentState: '正在整理账目', antiFraudAwareness: 'HIGH', riskTendency: 'LOW', personalityTraits: '习惯记账',
+    incomeDescription: '每月家庭支持 2000 元', monthlyExpenseYuan: 2500, initialSavingsYuan: 12000,
+    availableFundsYuan: 3000, reservedFundsYuan: 9000, generalReserveFundsYuan: 7500,
+    emergencyReserveFundsYuan: 1500, reservedFundsNote: '保留生活费和应急开支',
+    profileSchemaVersion: 3, scenarioProfiles: [{
+      scenarioCode: 'TASK_REBATE', needs: '了解具体工作内容', relevantExperience: '有兼职经验',
+      judgmentBasis: '查看公开说明', verificationHabits: '通过官方渠道核实', actionBoundaries: '保留独立判断',
+      stopConditions: '发现信息不一致', recentEvents: '刚整理完账目', consultationsTransactions: '无',
+      sharedExperiences: '无', contactBackground: '收到新的联系', initialTrustMode: '从已知信息开始判断',
+    }] },
 }
 const funds = { fundsRecorded: false, initialAvailableYuan: null, availableBalanceYuan: null, totalPaidYuan: null,
   totalRefundedYuan: null, actualLossYuan: null, additionalPaymentCount: null, reserveReleasedYuan: null, flows: null }
@@ -87,7 +98,8 @@ it('keeps the original modes and carries a community case from its card into a n
   expect(view.find('[data-testid="reverse-scenes"]').exists()).toBe(false)
   const profiles = view.get('[data-testid="reverse-portraits"]')
   expect(profiles.text()).toContain(experience.title)
-  for (const select of profiles.findAll('select')) await select.setValue('1')
+  await profiles.get('input').setValue('虚构联络员')
+  await profiles.get('select').setValue('1')
   await profiles.trigger('submit')
   await flushPromises()
   expect(begin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'REVERSE', scenarioId: '1', communityExperienceId: '27' }))
@@ -98,8 +110,10 @@ it.each(['confirm', 'close'])('dismisses instructions via %s, then confirms scen
   const catalog = vi.spyOn(simulationApi, 'reverseCatalog').mockResolvedValue({
     scenarios: [configuration.scenario], scammers: [configuration.scammer], victims: [configuration.victim],
   })
-  const begin = vi.spyOn(simulationApi, 'start').mockResolvedValue(state(1))
-  vi.spyOn(simulationApi, 'state').mockResolvedValue(state(1))
+  const started = state(1)
+  started.configuration = { ...configuration, scammer: { ...configuration.scammer, name: '虚构联络员小许' } }
+  const begin = vi.spyOn(simulationApi, 'start').mockResolvedValue(started)
+  vi.spyOn(simulationApi, 'state').mockResolvedValue(started)
   vi.spyOn(simulationApi, 'reverseHint').mockResolvedValue({ text: '只观察已经确认的事实。' })
   const exit = vi.spyOn(simulationApi, 'exitKeepalive')
   const dialog = HTMLDialogElement.prototype
@@ -117,14 +131,25 @@ it.each(['confirm', 'close'])('dismisses instructions via %s, then confirms scen
   await scenes.get('.button-primary').trigger('click')
   expect(begin).not.toHaveBeenCalled()
   const portraits = view.get('[data-testid="reverse-portraits"]')
-  for (const select of portraits.findAll('select')) await select.setValue('1')
+  await portraits.get('select').setValue('1')
+  expect(portraits.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await portraits.get('input').setValue('  虚构联络员小许  ')
   expect(portraits.get('.portrait').text()).toContain('来访者')
+  for (const detail of ['小型商店经营者', '与家人共同生活', '正在整理账目', '通过官方渠道核实']) {
+    expect(portraits.get('.portrait').text()).toContain(detail)
+  }
+  const beforeStart = portraits.get('[data-testid="profile-financials"]').text()
+  for (const value of ['12,000 元', '3,000 元', '9,000 元', '2,500 元']) expect(beforeStart).toContain(value)
   await portraits.trigger('submit')
   await flushPromises()
-  expect(begin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'REVERSE', scenarioId: '1' }))
+  expect(begin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    mode: 'REVERSE', scenarioId: '1', stageRole: '虚构联络员小许', victimProfileId: '1',
+  }))
   expect(router.currentRoute.value.query.reverseSession).toBe('9')
-  expect(view.find('[data-testid="stage-character-left"]').exists()).toBe(true)
-  expect(view.find('[data-testid="stage-character-right"]').exists()).toBe(true)
+  expect(view.get('[data-testid="stage-character-left"] img').attributes('alt')).toBe('虚构联络员小许')
+  expect(view.get('[data-testid="stage-character-right"] img').attributes('alt')).toBe('来访者')
+  expect(view.get('[data-testid="reverse-portrait"]').text()).toContain('通过官方渠道核实')
+  expect(view.get('[data-testid="profile-financials"]').text()).toBe(beforeStart)
   expect(view.find('[data-testid="magic-orb-toggle"]').exists()).toBe(false)
   expect(view.get('textarea').element.value).toBe('')
   window.dispatchEvent(new Event('pagehide'))
@@ -134,7 +159,7 @@ it.each(['confirm', 'close'])('dismisses instructions via %s, then confirms scen
 
 function turn(roundNo: number, hintDelayMs: number | null) {
   return mount(ReverseTurnPanel, { props: { accountId: '7', sessionId: '9', roundNo,
-    version: '3', active: true, hintDelayMs, victim: configuration.victim } })
+    version: '3', active: true, hintDelayMs, victim: configuration.victim, scenarioCode: configuration.scenario.code } })
 }
 
 it('shows the round-one observation immediately without entering or submitting text', async () => {
@@ -143,9 +168,68 @@ it('shows the round-one observation immediately without entering or submitting t
   const submit = vi.spyOn(simulationApi, 'submitReverse')
   const view = turn(1, 0)
   await vi.advanceTimersByTimeAsync(1)
-  expect(view.get('[data-testid="reverse-hint"]').text()).toBe('留意已知事实。')
+  const hint = view.get('[data-testid="reverse-hint"]')
+  expect(hint.get('strong').text()).toBe('开场提示')
+  expect(hint.get('span').text()).toBe('留意已知事实。')
+  expect(view.get('textarea').attributes('aria-describedby')).toBe('reverse-hint')
+  expect(hint.element.nextElementSibling).toBe(view.get('form').element)
   expect(view.get('textarea').element.value).toBe('')
   expect(submit).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('uses a private voice draft and only submits the text the trainee reviews', async () => {
+  const typing = vi.spyOn(simulationApi, 'reverseTyping').mockResolvedValue()
+  const submit = vi.spyOn(simulationApi, 'submitReverse').mockResolvedValue({ inputId: '31', roundNo: 2 })
+  const view = turn(2, null)
+  const recorder = view.getComponent(VoiceRecorder)
+  expect(recorder.props('purpose')).toBe('REVERSE')
+  await view.get('textarea').setValue('已有的草稿。')
+  recorder.vm.$emit('activity', true)
+  recorder.vm.$emit('recording')
+  await flushPromises()
+  expect(view.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await view.get('form').trigger('submit')
+  expect(submit).not.toHaveBeenCalled()
+
+  recorder.vm.$emit('activity', false)
+  recorder.vm.$emit('transcribed', '语音识别\n出的文字。')
+  await flushPromises()
+  expect(view.get('textarea').element.value).toBe('已有的草稿。 语音识别 出的文字。')
+  expect(typing).toHaveBeenCalledExactlyOnceWith('9', 2)
+  expect(submit).not.toHaveBeenCalled()
+
+  await view.get('textarea').setValue('字'.repeat(121))
+  expect(view.get('[role="alert"]').text()).toContain('最多 120 字')
+  expect(view.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await view.get('textarea').setValue('已核对的台词。')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(submit).toHaveBeenCalledExactlyOnceWith('9', expect.objectContaining({
+    inputType: 'TEXT', roundNo: 2, text: '已核对的台词。',
+  }))
+  view.unmount()
+})
+
+it('previews scene actions and submits the chosen action with the reviewed line', async () => {
+  const submit = vi.spyOn(simulationApi, 'submitReverse').mockResolvedValue({ inputId: '31', roundNo: 1 })
+  const view = turn(1, null)
+  const actions = view.get('#reverse-action')
+  expect(actions.text()).toContain('开通场内体验页')
+  expect(actions.text()).not.toContain('展示演练收益')
+  await actions.setValue('SHARE_SAMPLE')
+  expect(view.get('[data-testid="reverse-action-preview"]').text()).toContain('任务说明')
+  await view.get('textarea').setValue('这是这次练习的说明。')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(submit).toHaveBeenCalledExactlyOnceWith('9', expect.objectContaining({
+    inputType: 'ACTION', actionKind: 'SHARE_SAMPLE', text: '这是这次练习的说明。',
+  }))
+
+  await view.setProps({ roundNo: 2, demo: { opened: true, points: 20 } })
+  expect(view.get('[data-testid="reverse-demo"]').text()).toContain('20 演练积分')
+  expect(view.get('#reverse-action').text()).toContain('展示演练收益')
+  expect(view.get('#reverse-action').text()).not.toContain('开通场内体验页')
   view.unmount()
 })
 
@@ -177,7 +261,7 @@ it('retries the same hint after a lost response and only confirms it after displ
     .mockRejectedValueOnce(new ApiError(0, 'NETWORK_ERROR', '暂时离线'))
     .mockResolvedValueOnce({ text: '留意已知事实。' })
     .mockImplementation(async () => {
-      expect(view.get('[data-testid="reverse-hint"]').text()).toBe('留意已知事实。')
+      expect(view.get('[data-testid="reverse-hint"] span').text()).toBe('留意已知事实。')
       return { text: null }
     })
   await vi.advanceTimersByTimeAsync(1)
@@ -205,8 +289,38 @@ it('leaves a response that arrives during pause unconfirmed and displays it on r
   expect(view.find('[data-testid="reverse-hint"]').exists()).toBe(false)
   await view.setProps({ active: true, hintDelayMs: 0 })
   await vi.advanceTimersByTimeAsync(1)
-  expect(view.get('[data-testid="reverse-hint"]').text()).toBe('留意已知事实。')
+  expect(view.get('[data-testid="reverse-hint"] span').text()).toBe('留意已知事实。')
   expect(hint.mock.calls).toEqual([['9', 1], ['9', 1], ['9', 1, true]])
+  view.unmount()
+})
+
+it('restores the last completed dialogue until the current round has a line', async () => {
+  vi.useFakeTimers()
+  const left: LiveMessage = {
+    id: '31', roundNo: 1, speaker: 'SCAMMER', content: '这是我的来意。', actionText: null,
+    presentationStatus: 'COMPLETED', presentationCompletedAt: '', presentationErrorCode: null,
+    savedAt: '', audioUrl: null, audioDurationMs: null, segments: [],
+  }
+  const right: LiveMessage = { ...left, id: '32', speaker: 'VICTIM', content: '我会核实信息。' }
+  const waiting = state(2)
+  waiting.reverse!.previousMessages = [left, right]
+  const current = vi.spyOn(simulationApi, 'state').mockResolvedValue(waiting)
+  const audio = vi.spyOn(audioTracks, 'createAudioTrack')
+  await router.push('/simulation?reverseSession=9')
+  const view = mount(RouterView, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(view.get('[data-testid="simulation-stage"]').text()).toContain('第 1 轮回顾')
+  expect(view.get('[data-testid="bubble-left"]').text()).toBe(left.content)
+  expect(view.get('[data-testid="bubble-right"]').text()).toBe(right.content)
+  expect(view.get('textarea').element.value).toBe('')
+  current.mockResolvedValue({ ...waiting, stateVersion: '4', currentRound: {
+    ...waiting.currentRound!, phase: 'VICTIM_GENERATING',
+    messages: [{ ...left, id: '33', roundNo: 2, content: '我再补充一点。' }],
+  } })
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(view.get('[data-testid="bubble-left"]').text()).toBe('我再补充一点。')
+  expect(view.find('[data-testid="bubble-right"]').exists()).toBe(false)
+  expect(audio).not.toHaveBeenCalled()
   view.unmount()
 })
 

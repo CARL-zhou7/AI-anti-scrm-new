@@ -549,9 +549,19 @@ class CommunityWebMySqlIT {
                 .path("status").asText(), "尚未投票且人数不足的改编对象保持开放");
 
         // private data, missing CSRF and non-volunteer accounts are rejected by the web layer
-        Session outsider = login("weboutsider");
+        String newUsername = "webnewuser";
+        JsonNode registration = send(new Session(), HttpMethod.POST, "/anti.scam/v1/auth/register",
+                Map.of("username", newUsername, "password", PASSWORD, "confirmPassword", PASSWORD), 201);
+        assertEquals("USER", registration.path("account").path("role").asText());
+        Session outsider = login(newUsername);
+        assertEquals("USER", get(outsider, "/anti.scam/v1/auth/me", 200).path("role").asText());
+        assertEquals("NONE", get(outsider, "/anti.scam/v1/me/membership", 200).path("status").asText());
+        assertTrue(get(outsider, "/anti.scam/v1/me/activity?kind=SUBMISSION", 200).path("items").isEmpty());
         get(outsider, "/anti.scam/v1/community/cases", 403);
+        get(outsider, "/anti.scam/v1/community/cases/" + topicId, 403);
         get(outsider, "/anti.scam/v1/cases/" + topicId + "/contributions", 403);
+        send(outsider, HttpMethod.POST, "/anti.scam/v1/cases/" + topicId + "/comments",
+                Map.of("text", "普通账户不能发表评论"), 403);
         MvcResult rejectedByCsrf = mockMvc.perform(request(HttpMethod.POST,
                         "/anti.scam/v1/cases/" + topicId + "/comments")
                         .session(outsider.http).contentType(MediaType.APPLICATION_JSON)

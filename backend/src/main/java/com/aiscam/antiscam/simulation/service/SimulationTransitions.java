@@ -144,7 +144,9 @@ public class SimulationTransitions {
             if (s.isDeleted()) throw ApiException.notFound();
             if (s.getMode() != req.selectedMode() || s.getScenarioId() != scenarioId || s.getScammerProfileId() != scammerId
                     || s.getVictimProfileId() != victimId
-                    || !Objects.equals(snapshots.communityExperienceId(s.getScenarioSnapshot()), req.communityExperienceId())) {
+                    || !Objects.equals(snapshots.communityExperienceId(s.getScenarioSnapshot()), req.communityExperienceId())
+                    || (s.isReverse() && !Objects.equals(req.stageRole(),
+                            snapshots.read(s.getScammerSnapshot()).path("stage_role").asText(null)))) {
                 throw ApiException.idempotencyConflict();
             }
             return new StartResult(false, assembler.assemble(s));
@@ -178,7 +180,7 @@ public class SimulationTransitions {
         var trust = victim.scenarioProfile(scenario.getScenarioCode());
         var voicePair = voices.map(scammer.getAge(), scammer.getGender(), victim.getAge(), victim.getGender());
         var session = new SimulationSession(userId, req.startRequestId(), scenarioId, scammerId, victimId,
-                snapshots.scenario(scenario, experience), snapshots.scammer(scammer), snapshots.victim(victim, scenario.getScenarioCode()),
+                snapshots.scenario(scenario, experience), snapshots.scammer(scammer, req.stageRole()), snapshots.victim(victim, scenario.getScenarioCode()),
                 active.get(PromptType.SCAMMER).getId(), active.get(PromptType.VICTIM).getId(),
                 active.get(PromptType.NARRATOR).getId(), active.get(PromptType.REPORT).getId(),
                 snapshots.write(runtimeSnapshot(voicePair, policy, req.selectedMode(), v4Watch)), calibrated.startedAt(), calibrated.receivedAt(),
@@ -349,13 +351,16 @@ public class SimulationTransitions {
 
     public record InputAcceptance(boolean created, ReverseInputResult input) {}
 
-    public InputAcceptance submitReverse(long userId, long sessionId, int roundNo, String key, String version, String text) {
+    public InputAcceptance submitReverse(long userId, long sessionId, int roundNo, String key, String version, String text,
+            ReverseAction action) {
         var session = lockReverse(sessionId, userId);
+        String actionText = action == null ? null : action.displayText();
         var replay = rounds.findBySessionIdAndInputRequestKey(sessionId, key).orElse(null);
         if (replay != null) {
             var saved = messages.findByRoundIdAndSpeakerRole(replay.getId(), SpeakerRole.SCAMMER).orElseThrow();
-            if (replay.getRoundNo() != roundNo || !saved.getContent().equals(text))
-                throw new ApiException(409, "IDEMPOTENCY_CONFLICT", "同一个提交标识只能用于原轮次和原台词");
+            if (replay.getRoundNo() != roundNo || !saved.getContent().equals(text)
+                    || !java.util.Objects.equals(saved.getActionText(), actionText))
+                throw new ApiException(409, "IDEMPOTENCY_CONFLICT", "同一个提交标识只能用于原轮次、台词和动作");
             return new InputAcceptance(false, new ReverseInputResult(saved.getId().toString(), roundNo));
         }
         var round = rounds.findBySessionIdAndRoundNo(sessionId, roundNo).orElseThrow(ApiException::stageConflict);
@@ -364,7 +369,23 @@ public class SimulationTransitions {
         if (!acceptsReverseInput(session, round) || !Long.toString(session.getStateVersion()).equals(version))
             throw ApiException.stageConflict();
 
-        var saved = messages.saveAndFlush(new SimulationMessage(round.getId(), SpeakerRole.SCAMMER, text, null, null, now()));
+        if (action != null) {
+            var scenario = com.aiscam.antiscam.content.domain.ScenarioCode.valueOf(
+                    snapshots.read(session.getScenarioSnapshot()).path("scenario_code").asText());
+            if (!action.appliesTo(scenario))
+                throw new ApiException(409, "ACTION_NOT_ALLOWED", "当前场景不支持该演练动作");
+            if (action != ReverseAction.SHARE_SAMPLE) {
+                var roundIds = rounds.findBySessionIdOrderByRoundNoAsc(sessionId).stream().map(SimulationRound::getId).toList();
+                var demo = ReverseEducation.demo(messages.findByRoundIdInAndSpeakerRoleAndActionTextIsNotNull(
+                        roundIds, SpeakerRole.SCAMMER));
+                if (action == ReverseAction.OPEN_DEMO && demo.opened())
+                    throw new ApiException(409, "ACTION_NOT_ALLOWED", "本场体验页已经开通");
+                if (action == ReverseAction.SHOW_RETURN && !demo.opened())
+                    throw new ApiException(409, "ACTION_NOT_ALLOWED", "请先开通本场体验页");
+            }
+        }
+
+        var saved = messages.saveAndFlush(new SimulationMessage(round.getId(), SpeakerRole.SCAMMER, text, actionText, null, now()));
         round.acceptReverseInput(key);
         session.bumpVersion();
         afterCommitChanged(sessionId);
@@ -382,7 +403,7 @@ public class SimulationTransitions {
         var session = lockReverse(sessionId, userId);
         if (roundNo != session.getCurrentRoundNo()) return new ReverseHint(null);
         var round = rounds.findBySessionIdAndRoundNo(sessionId, roundNo).orElseThrow();
-        if (!acceptsReverseInput(session, round) || round.getReverseHintAt() == null || round.isReverseHintClaimed()
+        if (!acceptsReverseInput(session, round) || round.getReverseHintAt() == null || (roundNo > 1 && round.isReverseHintClaimed())
                 || round.isReverseInputStarted() || round.getReverseHintAt().isAfter(now())) return new ReverseHint(null);
         if (presented) {
             round.claimReverseHint();
@@ -426,11 +447,7 @@ public class SimulationTransitions {
                 throw new com.aiscam.antiscam.agent.AgentCallException(
                         com.aiscam.antiscam.agent.AgentCallException.Category.DIALOGUE, true, "Unsupported reverse response");
             var message = messages.saveAndFlush(new SimulationMessage(round.getId(), role, content, null, null, now));
-            boolean preparing = roundNo > 1 && rounds.findBySessionIdAndRoundNo(sessionId, roundNo - 1)
-                    .map(r -> r.getReverseEnding() == ReverseEnding.PRE_CLOSE).orElse(false);
-            // No independently verified progress event exists in the reverse text flow.
-            round.setReverseEnding(ReverseEnding.settle(roundNo, preparing, ReverseEducation.explicitEnd(message.getContent()),
-                    ReverseEnding.PRE_CLOSE.name().equals(internalNote)));
+            round.setReverseEnding(ReverseEnding.settle(roundNo, ReverseEnding.valueOf(internalNote)));
             round.setPhase(RoundPhase.VICTIM_PRESENTING);
             s.bumpVersion();
             return message.getId();
@@ -830,10 +847,7 @@ public class SimulationTransitions {
 
     private OutcomeRules.Decision decide(SimulationSession s, SimulationRound round, boolean expired) {
         if (s.isReverse()) {
-            if (round.getRoundNo() != ReverseEnding.MAX_ROUNDS
-                    && (round.getReverseEnding() != ReverseEnding.END
-                    || messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.VICTIM)
-                            .filter(m -> ReverseEducation.explicitEnd(m.getContent())).isEmpty())) return null;
+            if (round.getReverseEnding() != ReverseEnding.END) return null;
             return OutcomeRules.settledV35(s.getCurrentTrustScore(), 0, "反向演绎结束");
         }
         if (com.aiscam.antiscam.simulation.rules.SimulationRuleset.isV35(s)) {

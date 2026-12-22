@@ -45,16 +45,18 @@ public final class SimulationViews {
         public String getMode() { return reverse == null ? null : "REVERSE"; }
     }
 
-    public record ReverseInputState(Long hintDelayMs, long serverTimeMs) {}
+    public record ReverseInputState(Long hintDelayMs, long serverTimeMs, List<LiveMessage> previousMessages, ReverseDemo demo) {}
+    public record ReverseDemo(boolean opened, int points) {}
     public record ReverseInputRequest(String requestKey, Integer roundNo, String expectedStateVersion, String inputType,
-            String text) {}
+            String text, String actionKind) {}
     public record ReverseRoundRequest(Integer roundNo) {}
     public record ReverseHintRequest(Integer roundNo, boolean presented) {}
     public record ReverseInputResult(String inputId, int roundNo) {}
     public record ReverseHint(String text) {}
     public record ReverseReport(String kind, int completeRounds, String endReason, List<ReverseReportRound> rounds,
             Funds funds, List<ReverseLedgerEntry> flows) {}
-    public record ReverseReportRound(int roundNo, String traineeLine, String victimLine, String observation) {}
+    public record ReverseReportRound(int roundNo, String traineeLine, String victimLine, String observation,
+            String traineeAction) {}
     public record ReverseLedgerEntry(int roundNo, String type, int amountYuan, boolean afterCompleteRounds) {}
 
     public record Funds(boolean fundsRecorded, Integer initialAvailableYuan, Integer availableBalanceYuan,
@@ -180,15 +182,16 @@ public final class SimulationViews {
 
     public record StartRequest(String startRequestId, String scenarioId, String scammerProfileId, String victimProfileId,
             com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing,
-            com.aiscam.antiscam.simulation.domain.SimulationMode mode, String communityExperienceId) {
+            com.aiscam.antiscam.simulation.domain.SimulationMode mode, String communityExperienceId, String stageRole) {
         public StartRequest(String key, String scenarioId, String scammerId, String victimId,
                 com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing,
                 com.aiscam.antiscam.simulation.domain.SimulationMode mode) {
-            this(key, scenarioId, scammerId, victimId, timing, mode, null);
+            this(key, scenarioId, scammerId, victimId, timing, mode, null, null);
         }
+
         public StartRequest(String key, String scenarioId, String scammerId, String victimId,
                 com.aiscam.antiscam.timing.TimingCalibrator.TimingEvidence timing) {
-            this(key, scenarioId, scammerId, victimId, timing, null);
+            this(key, scenarioId, scammerId, victimId, timing, null, null, null);
         }
 
         public com.aiscam.antiscam.simulation.domain.SimulationMode selectedMode() {

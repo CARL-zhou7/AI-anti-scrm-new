@@ -6,6 +6,7 @@ import com.aiscam.antiscam.content.page.PageQuery;
 import com.aiscam.antiscam.simulation.domain.InterventionMode;
 import com.aiscam.antiscam.simulation.domain.SimulationMode;
 import com.aiscam.antiscam.simulation.domain.PresentationStatus;
+import com.aiscam.antiscam.simulation.domain.ReverseAction;
 import com.aiscam.antiscam.simulation.domain.SimulationMessageRepository;
 import com.aiscam.antiscam.simulation.domain.SimulationRoundRepository;
 import com.aiscam.antiscam.simulation.domain.SimulationSession;
@@ -79,11 +80,17 @@ public class SimulationService {
         long victim = id("victimProfileId", req.victimProfileId());
         // V1.4 does not require timing evidence; a missing one means the arrival time is the start time.
         String requestId = req.startRequestId().toLowerCase();
-        var normalized = new StartRequest(requestId, req.scenarioId(), req.scammerProfileId(), req.victimProfileId(),
-                req.timing(), req.mode(), req.communityExperienceId());
         if (role != UserRole.USER && (req.selectedMode() == SimulationMode.REVERSE || req.communityExperienceId() != null)) {
             throw ApiException.notFound();
         }
+        String stageRole = null;
+        if (req.stageRole() != null) {
+            if (req.selectedMode() != SimulationMode.REVERSE)
+                throw ApiException.field("stageRole", "VALUE_INVALID", "仅反向演绎支持自定义舞台角色");
+            stageRole = ReverseEducation.validateStageRole(req.stageRole());
+        }
+        var normalized = new StartRequest(requestId, req.scenarioId(), req.scammerProfileId(), req.victimProfileId(),
+                req.timing(), req.mode(), req.communityExperienceId(), stageRole);
         var intervention = role == UserRole.ADMIN ? InterventionMode.ADMIN_TEST : InterventionMode.NONE;
         boolean v4Watch = contractV4 && role == UserRole.USER && req.selectedMode() == SimulationMode.WATCH;
         try {
@@ -151,13 +158,22 @@ public class SimulationService {
     public SimulationTransitions.InputAcceptance submitReverse(long userId, String id, ReverseInputRequest request) {
         if (request == null || request.requestKey() == null || !UUID.matcher(request.requestKey()).matches())
             throw ApiException.field("requestKey", "VALUE_INVALID", "须为UUID");
-        if (!"TEXT".equals(request.inputType()))
-            throw ApiException.field("inputType", "VALUE_INVALID", "本次演练仅支持手动文字");
+        ReverseAction action = null;
+        if ("ACTION".equals(request.inputType())) {
+            try {
+                action = request.actionKind() == null ? null : ReverseAction.valueOf(request.actionKind());
+            } catch (IllegalArgumentException invalid) {
+                throw ApiException.field("actionKind", "VALUE_INVALID", "请选择可用的演练动作");
+            }
+            if (action == null) throw ApiException.field("actionKind", "REQUIRED", "请选择演练动作");
+        } else if (!"TEXT".equals(request.inputType()) || request.actionKind() != null) {
+            throw ApiException.field("inputType", "VALUE_INVALID", "请选择台词或带动作的台词");
+        }
         if (request.expectedStateVersion() == null || !request.expectedStateVersion().matches("0|[1-9][0-9]{0,18}"))
             throw ApiException.field("expectedStateVersion", "VALUE_INVALID", "状态版本格式不正确");
         String line = ReverseEducation.validateInput(request.text());
         return transitions.submitReverse(userId, PageQuery.id(id), reverseRound(request.roundNo()),
-                request.requestKey().toLowerCase(java.util.Locale.ROOT), request.expectedStateVersion(), line);
+                request.requestKey().toLowerCase(java.util.Locale.ROOT), request.expectedStateVersion(), line, action);
     }
 
     public void markReverseTyping(long userId, String id, ReverseRoundRequest request) {

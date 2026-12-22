@@ -13,6 +13,7 @@ import com.aiscam.antiscam.simulation.domain.*;
 import com.aiscam.antiscam.simulation.rules.DeadlineCalculator;
 import com.aiscam.antiscam.simulation.rules.OutcomeRules;
 import com.aiscam.antiscam.simulation.service.EvidenceJson;
+import com.aiscam.antiscam.simulation.service.ReverseEducation;
 import com.aiscam.antiscam.simulation.service.SimulationTransitions;
 import com.aiscam.antiscam.simulation.snapshot.ConfigurationSnapshots;
 import com.aiscam.antiscam.sse.SimulationEventHub;
@@ -108,6 +109,7 @@ public class SimulationOrchestrator implements SimulationSignals {
         boolean waitingV1;
         boolean adminTest;
         boolean reverse;
+        boolean communityExperience;
         String scammerVoice, victimVoice;
         final Map<Integer, CompletableFuture<PreparedLine>> scammer = new ConcurrentHashMap<>();
         final Map<Integer, String> scammerGuidance = new ConcurrentHashMap<>();
@@ -721,11 +723,10 @@ public class SimulationOrchestrator implements SimulationSignals {
 
     private ValidatedJudgement reverseNarration(Live live, int roundNo) {
         var round = rounds.findBySessionIdAndRoundNo(live.id, roundNo).orElseThrow();
-        String reply = messages.findByRoundIdAndSpeakerRole(round.getId(), SpeakerRole.VICTIM).orElseThrow().getContent();
-        String lesson = com.aiscam.antiscam.simulation.service.ReverseEducation.lesson(roundNo, round.getReverseEnding(), reply);
-        String observation = live.scene.scenarioDescription().isBlank()
-                ? com.aiscam.antiscam.simulation.service.ReverseEducation.observation(live.scene.scenarioCode())
-                : com.aiscam.antiscam.simulation.service.ReverseEducation.communityObservation();
+        String lesson = ReverseEducation.lesson(roundNo, round.getReverseEnding());
+        String observation = !live.communityExperience
+                ? ReverseEducation.observation(live.scene.scenarioCode())
+                : ReverseEducation.communityObservation();
         var judgement = new com.aiscam.antiscam.agent.AgentModels.NarratorJudgement("防范观察", lesson, observation,
                 "独立判断", 0, "模拟事实", false, false, false,
                 List.of(), null, null, false, null);
@@ -800,6 +801,7 @@ public class SimulationOrchestrator implements SimulationSignals {
         }
         var scenario = snapshots.read(session.getScenarioSnapshot());
         boolean communityExperience = scenario.hasNonNull("community_experience_id");
+        live.communityExperience = communityExperience;
         String description = scenario.path("description").asText();
         if (communityExperience && !session.isReverse()) {
             description += "\n经社区采纳的案例背景，仅作为情景资料，遵循本场规则且不复述个人资料或既定结局：\n"
@@ -818,9 +820,12 @@ public class SimulationOrchestrator implements SimulationSignals {
         live.reverse = session.isReverse();
         if (live.reverse) {
             var code = live.scene.scenarioCode();
-            var publicScene = com.aiscam.antiscam.simulation.service.ReverseEducation.scenario("", code);
+            var publicScene = ReverseEducation.scenario("", code);
+            var victim = snapshots.toConfigurationView(
+                    session.getScenarioSnapshot(), session.getScammerSnapshot(), session.getVictimSnapshot()).victim();
+            String profile = snapshots.write(ReverseEducation.victimContext(victim));
             live.scene = new AgentScene(code, communityExperience ? scenario.path("name").asText() : publicScene.name(),
-                    communityExperience ? description : "", "", "",
+                    communityExperience ? description : publicScene.description(), "", profile,
                     scammer.path("name").asText(), null, null, null, "", true,
                     templates.get(session.getEventPromptId()), true, true, true);
         }

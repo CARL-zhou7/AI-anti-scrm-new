@@ -88,17 +88,29 @@ public class SimulationStateAssembler {
                 s.getPausedTotalMs(), report, s.isReverse() ? reverseFunds() : Funds.from(s, false, snapshots.fundsV3(s)),
                 s.getWinner(), s.isReverse() ? null : s.getFinalTrustScore(),
                 s.isAdminTest() && interventions != null ? interventions.assemble(s, interventions.currentDraft(s)) : null,
-                s.isReverse() ? 0 : snapshots.sceneRuleCount(s.getSceneRuleSnapshot()), reverseInputState(s, current));
+                s.isReverse() ? 0 : snapshots.sceneRuleCount(s.getSceneRuleSnapshot()), reverseInputState(s, current, all));
     }
 
-    private ReverseInputState reverseInputState(SimulationSession session, SimulationRound round) {
+    private ReverseInputState reverseInputState(SimulationSession session, SimulationRound round, List<SimulationRound> all) {
         if (!session.isReverse()) return null;
         Long delay = null;
+        List<LiveMessage> previousMessages = List.of();
         if (session.isRunning() && !session.isPaused() && round != null && round.getPhase() == RoundPhase.WAITING_USER_INPUT
-                && round.getReverseHintAt() != null && !round.isReverseHintClaimed() && !round.isReverseInputStarted()) {
+                && round.getReverseHintAt() != null && (round.getRoundNo() == 1 || !round.isReverseHintClaimed())
+                && !round.isReverseInputStarted()) {
             delay = Math.max(0, round.getReverseHintAt().toEpochMilli() - clock.millis());
         }
-        return new ReverseInputState(delay, clock.millis());
+        if (session.isRunning() && round != null && round.getRoundNo() > 1) {
+            previousMessages = all.stream()
+                    .filter(r -> r.getRoundNo() == round.getRoundNo() - 1 && r.getPhase() == RoundPhase.COMPLETE)
+                    .findFirst().map(previous -> messages.findByRoundId(previous.getId()).stream()
+                            .filter(m -> m.getPresentationStatus() == PresentationStatus.COMPLETED)
+                            .map(m -> message(session, m, previous.getRoundNo())).toList()).orElseGet(List::of);
+        }
+        var demo = ReverseEducation.demo(all.isEmpty() ? List.of()
+                : messages.findByRoundIdInAndSpeakerRoleAndActionTextIsNotNull(
+                        all.stream().map(SimulationRound::getId).toList(), SpeakerRole.SCAMMER));
+        return new ReverseInputState(delay, clock.millis(), previousMessages, demo);
     }
 
     private Funds reverseFunds() {
@@ -109,13 +121,12 @@ public class SimulationStateAssembler {
         var completed = rounds.findBySessionIdOrderByRoundNoAsc(s.getId()).stream()
                 .filter(r -> r.getPhase() == RoundPhase.COMPLETE).map(r -> {
                     var lines = messages.findByRoundId(r.getId());
-                    String trainee = lines.stream().filter(m -> m.getSpeakerRole() == SpeakerRole.SCAMMER)
-                            .findFirst().orElseThrow().getContent();
+                    var trainee = lines.stream().filter(m -> m.getSpeakerRole() == SpeakerRole.SCAMMER).findFirst().orElseThrow();
                     String victim = lines.stream().filter(m -> m.getSpeakerRole() == SpeakerRole.VICTIM)
                             .findFirst().orElseThrow().getContent();
-                    String observation = ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding(), victim)
+                    String observation = ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding())
                             + " " + reverseObservation(s);
-                    return new ReverseReportRound(r.getRoundNo(), trainee, publicReply(victim), observation);
+                    return new ReverseReportRound(r.getRoundNo(), trainee.getContent(), publicReply(victim), observation, trainee.getActionText());
                 }).toList();
         boolean finished = s.getStatus() == SimulationStatus.FINISHED;
         String reason = finished ? s.getCurrentRoundNo() == ReverseEnding.MAX_ROUNDS ? "ROUND_CAP" : "NATURAL_END"
@@ -245,9 +256,7 @@ public class SimulationStateAssembler {
     public Analysis analysis(SimulationSession s, SimulationRound r) {
         if (!r.hasAnalysis()) return null;
         if (s.isReverse()) {
-            String reply = messages.findByRoundIdAndSpeakerRole(r.getId(), SpeakerRole.VICTIM)
-                    .map(SimulationMessage::getContent).orElse(null);
-            return new Analysis("防范观察", ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding(), reply),
+            return new Analysis("防范观察", ReverseEducation.lesson(r.getRoundNo(), r.getReverseEnding()),
                     reverseObservation(s), null, null, null,
                     format(r.getAnalysisSavedAt()), format(r.getAnalysisPresentedAt()), null, null, null);
         }

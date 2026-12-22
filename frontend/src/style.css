@@ -33,7 +33,8 @@ main:focus { outline:none; }
 .brand { display:inline-flex; align-items:center; gap:10px; font-size:19px; line-height:1.2; font-weight:750; white-space:nowrap; }
 .site-header .brand { color:#f2f6fb; }
 .brand small { display:block; margin-top:2px; color:#acc3d7; font-size:10px; font-weight:500; letter-spacing:.08em; }
-.brand-mark { width:35px; height:35px; display:grid; place-items:center; background:#302836; border:1px solid #865e4e; color:var(--accent); border-radius:4px; }
+.brand-mark { width:35px; height:35px; display:grid; place-items:center; overflow:hidden; border-radius:9px; background:#0b1a29; }
+.brand-mark img { width:100%; height:100%; object-fit:cover; display:block; }
 .site-header nav { display:flex; align-self:stretch; gap:26px; margin-inline:auto; font-size:14px; }
 .site-header nav a { display:grid; align-items:center; padding:2px 2px 0; border-bottom:3px solid transparent; color:#b6ccde; }
 .site-header nav a.router-link-active { border-color:var(--accent); color:#fff; font-weight:700; }

@@ -12130,6 +12130,14 @@ components:
         timing:
           description: 可选。提供时按计时校准建立startedAt；缺省时以receivedAt作为startedAt
           $ref: '#/components/schemas/TimingEvidence'
+        mode:
+          type: string
+          enum: [WATCH, REVERSE]
+        stageRole:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: 可选，仅用于 REVERSE。保存为本场的虚构舞台角色称呼，舞台立绘使用 scammerProfileId 对应的资源。
       required:
       - startRequestId
       - scenarioId

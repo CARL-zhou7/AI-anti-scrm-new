@@ -31,7 +31,7 @@ public class ReverseCatalogController {
     }
 
     public record Catalog(List<ScenarioView> scenarios, List<ReverseEducation.Portrait> scammers,
-            List<ReverseEducation.Portrait> victims) {}
+            List<VictimView> victims) {}
 
     @GetMapping("/anti.scam/v1/simulations/reverse/catalog")
     @Transactional(readOnly = true)
@@ -42,7 +42,7 @@ public class ReverseCatalogController {
         var scammerList = scammers.findByEnabled((byte) 1).stream().sorted(Comparator.comparing(p -> p.getId()))
                 .map(ScammerView::from).map(ReverseEducation::publicPortrait).toList();
         var victimList = victims.findByEnabled((byte) 1).stream().sorted(Comparator.comparing(p -> p.getId()))
-                .map(VictimView::from).map(ReverseEducation::publicPortrait).toList();
+                .map(VictimView::from).map(ReverseEducation::portrait).toList();
         return ResponseEntity.ok().header("Cache-Control", "no-store")
                 .body(ApiResponse.ok(new Catalog(sceneList, scammerList, victimList)));
     }

@@ -145,6 +145,7 @@ export interface StartRequest {
   timing?: TimingEvidence
   mode?: 'WATCH' | 'REVERSE'
   communityExperienceId?: string
+  stageRole?: string
 }
 export interface Configuration { scenario: Scenario; scammer: ScammerProfilePayload; victim: VictimProfilePayload }
 export interface AudioSegment { startMs: number; endMs: number; charStart: number; charEnd: number }
@@ -210,17 +211,18 @@ export interface ReverseReport {
   kind: 'FULL' | 'PARTIAL'
   completeRounds: number
   endReason: string
-  rounds: { roundNo: number; traineeLine: string; victimLine: string; observation: string }[]
+  rounds: { roundNo: number; traineeLine: string; victimLine: string; observation: string; traineeAction?: string | null }[]
   funds: Funds
   flows: { roundNo: number; type: string; amountYuan: number; afterCompleteRounds: boolean }[]
 }
-export interface ReverseInputRequest {
+export type ReverseActionKind = 'SHARE_SAMPLE' | 'OPEN_DEMO' | 'SHOW_RETURN'
+export interface ReverseDemo { opened: boolean; points: number }
+export type ReverseInputRequest = {
   requestKey: string
   roundNo: number
   expectedStateVersion: string
-  inputType: 'TEXT'
   text: string
-}
+} & ({ inputType: 'TEXT'; actionKind?: never } | { inputType: 'ACTION'; actionKind: ReverseActionKind })
 export interface ReverseCatalog { scenarios: Scenario[]; scammers: ScammerProfilePayload[]; victims: VictimProfilePayload[] }
 export interface ReportView {
   mode?: 'REVERSE'
@@ -265,7 +267,7 @@ export interface Funds {
   additionalPaymentCount: number | null; reserveReleasedYuan: number | null; flows: FundFlow[] | null
 }
 export interface SimulationState {
-  reverse?: { hintDelayMs: number | null; serverTimeMs?: number }
+  reverse?: { hintDelayMs: number | null; serverTimeMs?: number; previousMessages?: LiveMessage[]; demo?: ReverseDemo }
   sessionId: string; status: SimulationStatus; stateVersion: string; startedAt: string
   // V1.4 has no business deadline; old PRD-V3.4 sessions still return one.
   deadlineAt: string | null; endedAt: string | null
