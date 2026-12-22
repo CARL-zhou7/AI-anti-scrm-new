@@ -5,6 +5,10 @@ import com.aiscam.antiscam.auth.domain.UserRepository;
 import com.aiscam.antiscam.auth.web.dto.Account;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ApplicationListener;
@@ -94,6 +98,36 @@ public class LoginSessions implements SecurityContextRepository, CsrfTokenReposi
         if (!active.isEmpty()) {
             events.publishEvent(new LogoutSuccessEvent(
                     UsernamePasswordAuthenticationToken.authenticated(previousIdentity, null, List.of())));
+        }
+    }
+
+    public boolean activeUserSession(HttpSession session, String boundId, Account account) {
+        if (account.role() != UserRole.USER || !boundId.equals(session.getId())) return false;
+        var info = user.registry.getSessionInformation(boundId);
+        if (info == null || info.isExpired() || !account.equals(info.getPrincipal())) return false;
+        try {
+            var context = session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+            return context instanceof SecurityContext security && security.getAuthentication() != null
+                    && account.equals(security.getAuthentication().getPrincipal());
+        } catch (IllegalStateException invalidated) {
+            return false;
+        }
+    }
+
+    /** Checks a durable device binding without retaining the session credential itself. */
+    public boolean matchesActiveUserSession(long userId, byte[] digest) {
+        var id = Long.toString(userId);
+        return user.registry.getAllPrincipals().stream()
+                .filter(principal -> principal instanceof Account account && id.equals(account.id()))
+                .flatMap(principal -> user.registry.getAllSessions(principal, false).stream())
+                .anyMatch(info -> MessageDigest.isEqual(sessionDigest(info.getSessionId()), digest));
+    }
+
+    public static byte[] sessionDigest(String sessionId) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(sessionId.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException(error);
         }
     }
 

@@ -1,7 +1,7 @@
 package com.aiscam.antiscam.volunteer.submission;
 
 /** A provider-side ASR failure. Only retryable failures are retried by the executor. */
-class AsrException extends RuntimeException {
+public class AsrException extends RuntimeException {
     private final String code;
     private final boolean retryable;
 
@@ -11,11 +11,11 @@ class AsrException extends RuntimeException {
         this.retryable = retryable;
     }
 
-    String code() {
+    public String code() {
         return code;
     }
 
-    boolean retryable() {
+    public boolean retryable() {
         return retryable;
     }
 }

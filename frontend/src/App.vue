@@ -1,13 +1,31 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppNav from './components/AppNav.vue'
 import AdminNav from './components/AdminNav.vue'
 import { useAuthStore } from './stores/auth'
+import { useChatConnection } from './stores/chatConnection'
+import { useChatCalls } from './stores/chatCalls'
+import ChatCallBar from './components/ChatCallBar.vue'
+import ChatAlerts from './components/ChatAlerts.vue'
 
 const { currentRoute } = useRouter()
 const auth = useAuthStore()
+const chatConnection = useChatConnection()
+const chatCalls = useChatCalls()
 const accountKey = computed(() => auth.account ? `${auth.account.role}:${auth.account.id}` : 'guest')
+watch(accountKey, () => {
+  chatConnection.stop()
+  chatCalls.stop()
+  if (auth.account?.role === 'USER') {
+    chatConnection.start(auth.account.id)
+    void chatCalls.initialize(auth.account.id)
+  }
+}, { flush: 'sync', immediate: true })
+onBeforeUnmount(() => {
+  chatConnection.stop()
+  chatCalls.stop()
+})
 const main = ref<HTMLElement>()
 const pageMotion = ref('route-fade')
 
@@ -37,4 +55,6 @@ watch(() => currentRoute.value.path, () => main.value?.focus({ preventScroll: tr
       <component :is="Component" v-if="route.meta.fullscreen" :key="route.path" />
     </Transition>
   </RouterView>
+  <ChatCallBar v-if="auth.account?.role === 'USER'" :account-id="auth.account.id" />
+  <ChatAlerts v-if="auth.account?.role === 'USER'" :key="accountKey" :account-id="auth.account.id" />
 </template>

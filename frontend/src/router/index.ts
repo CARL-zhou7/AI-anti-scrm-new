@@ -44,6 +44,7 @@ const router = createRouter({
     { path: '/register/practice', component: RegistrationPracticeView, meta: { title: '注册学习账号', public: true, depth: 1 } },
     { path: '/register/practice/result', component: RegistrationPracticeView, props: { revealed: true }, meta: { title: '反诈练习结果', public: true, depth: 2 } },
     { path: '/home', component: HomeView, meta: { title: '首页', role: 'USER' } },
+    { path: '/chat', component: () => import('../views/ChatView.vue'), meta: { title: '聊天', role: 'USER' } },
     { path: '/configuration', component: ExperienceModeView, meta: { title: '开始体验', role: 'USER' } },
     { path: '/configuration/watch', component: ConfigurationView, meta: { title: '观看演绎', role: 'USER', depth: 1 } },
     { path: '/configuration/reverse', component: ReverseConfigurationView, meta: { title: 'AI反向演绎', role: 'USER', depth: 1 } },

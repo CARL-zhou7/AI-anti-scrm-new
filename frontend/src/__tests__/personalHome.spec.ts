@@ -4,6 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import App from '../App.vue'
 import router from '../router'
 import { useAuthStore } from '../stores/auth'
+import { useChatConnection } from '../stores/chatConnection'
+import { chatApi } from '../api/chat'
 import { historyApi } from '../api/history'
 import { membershipApi } from '../api/membership'
 import { personalHomeApi } from '../api/personalHome'
@@ -44,8 +46,11 @@ it('shows the case name on proposal and branch records, with a labeled fallback 
 
 it('opens personal records through the real router, isolates accounts and preserves legacy URLs', async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  vi.spyOn(chatApi, 'processing').mockResolvedValue({ rtcEnabled: false, analysis: false, transcription: false,
+    analysisProvider: '', transcriptionProvider: '' })
   const pinia = createPinia()
   setActivePinia(pinia)
+  vi.spyOn(useChatConnection(), 'start').mockImplementation(() => {})
   const auth = useAuthStore()
   auth.account = { id: '7', username: '测试甲', role: 'USER' }
   auth.ready = true

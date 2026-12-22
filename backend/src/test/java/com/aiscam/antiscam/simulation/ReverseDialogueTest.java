@@ -93,7 +93,7 @@ class ReverseDialogueTest {
         when(signals.getObject()).thenReturn(mock(SimulationSignals.class));
         var transitions = new SimulationTransitions(sessions, rounds, messages, null, null, null, null, null, null,
                 snapshots, assembler, mock(SimulationEventHub.class), null, null, null, signals, em, clock,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
         var session = mock(SimulationSession.class);
         when(session.getId()).thenReturn(7L);
         when(session.getUserId()).thenReturn(3L);

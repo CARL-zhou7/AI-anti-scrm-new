@@ -1,0 +1,1 @@
+ALTER TABLE im_voice_audio ADD COLUMN recipient_played BOOLEAN NOT NULL DEFAULT FALSE;
