@@ -13,11 +13,12 @@ interface Transcript {
 
 const props = withDefaults(defineProps<{
   label?: string
-  purpose?: 'SUBMISSION' | 'REVERSE'
+  purpose?: 'SUBMISSION' | 'REVERSE' | 'DISCUSSION' | 'CHAT'
   maxSeconds?: number
   compact?: boolean
   showResult?: boolean
   showMessage?: boolean
+  disabled?: boolean
 }>(), {
   label: '录音转文字',
   purpose: 'SUBMISSION',
@@ -30,6 +31,7 @@ const props = withDefaults(defineProps<{
 const maxDuration = computed(() => Math.max(10, Math.min(props.maxSeconds, 300)))
 const durationLabel = computed(() => maxDuration.value === 300 ? '5 分钟' : `${maxDuration.value} 秒`)
 const helpText = computed(() => `录音只保存在私有存储，仅本人可用；最长 ${durationLabel.value}、不超过 10 MiB，转写草稿 24 小时有效。转写只写入可编辑文本，不会自动发送或提交。`)
+const composerDictation = computed(() => props.purpose === 'DISCUSSION' || props.purpose === 'CHAT')
 
 const text = defineModel<string>('text', { default: '' })
 const emit = defineEmits<{
@@ -65,7 +67,7 @@ let poll: number | undefined
 let attempt = 0
 
 function start() {
-  if (!canStart.value) return
+  if (!canStart.value || props.disabled) return
   message.value = ''
   elapsed.value = 0
   chunks = []
@@ -319,6 +321,7 @@ function clock(value: number) {
 }
 
 onBeforeUnmount(() => {
+  if (phase.value !== 'idle') emit('activity', false)
   attempt++
   clearTick()
   clearPoll()
@@ -343,8 +346,9 @@ onBeforeUnmount(() => {
       <button v-if="canStart" type="button"
         :class="compact ? 'voice-mic-button' : 'button button-light'"
         data-testid="voice-start"
-        :aria-label="compact ? '开始录音' : undefined"
+        :aria-label="compact ? (composerDictation ? label : '开始录音') : undefined"
         :data-tooltip="compact ? helpText : undefined"
+        :disabled="disabled"
         @click="start">
         <svg v-if="compact" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -392,6 +396,7 @@ onBeforeUnmount(() => {
 .voice-recorder-compact .voice-message { max-width:280px; margin:2px 0 0; text-align:right; font-size:11px; line-height:1.45; }
 .voice-mic-button { position:relative; display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px; padding:0; border:1px solid #b6c8d7; border-radius:50%; background:#fff; color:var(--navy); cursor:pointer; }
 .voice-mic-button:hover { background:#eef4f8; }
+.voice-mic-button:disabled { cursor:default; opacity:.6; }
 .voice-mic-button:focus-visible { outline:2px solid #1f5f80; outline-offset:2px; }
 .voice-mic-button::after { content:attr(data-tooltip); position:absolute; right:0; bottom:calc(100% + 9px); z-index:30; width:280px; padding:8px 10px; border-radius:4px; background:#102a3a; color:#fff; box-shadow:0 4px 14px rgba(16,42,58,.2); font-size:12px; font-weight:400; line-height:1.5; text-align:left; white-space:normal; opacity:0; visibility:hidden; transform:translateY(4px); transition:opacity .15s, transform .15s, visibility .15s; pointer-events:none; }
 .voice-mic-button:hover::after, .voice-mic-button:focus-visible::after { opacity:1; visibility:visible; transform:none; }

@@ -48,7 +48,7 @@ public final class SimulationViews {
     public record ReverseInputState(Long hintDelayMs, long serverTimeMs, List<LiveMessage> previousMessages, ReverseDemo demo) {}
     public record ReverseDemo(boolean opened, int points) {}
     public record ReverseInputRequest(String requestKey, Integer roundNo, String expectedStateVersion, String inputType,
-            String text, String actionKind) {}
+            String text, String actionKind, String actionDescription) {}
     public record ReverseRoundRequest(Integer roundNo) {}
     public record ReverseHintRequest(Integer roundNo, boolean presented) {}
     public record ReverseInputResult(String inputId, int roundNo) {}

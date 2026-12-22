@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { communityExperienceApi } from '../api/communityExperience'
+import { apiUrl } from '../api/http'
 import {
   communityApi, applicableModeText, contributionProgressText, contributionStatusText, reviewKindText, reviewStatusText, verificationText,
   type CommentView, type CommunityDetail, type CommunityProposal, type CommunityBranch, type CommunityRevision,
@@ -12,6 +13,10 @@ import { categoryText } from '../api/cases'
 import { formatShanghai } from '../utils/time'
 import { condenseSegments, wordDiff, type DiffSegment } from '../utils/wordDiff'
 import CommunityNotices from '../components/CommunityNotices.vue'
+import ChatVoiceButton from '../components/ChatVoiceButton.vue'
+import ChatVoiceBubble from '../components/ChatVoiceBubble.vue'
+import VoiceRecorder from '../components/VoiceRecorder.vue'
+import { useVoiceInsert } from '../composables/useVoiceInsert'
 
 type Tab = 'home' | 'discussion' | 'contribute' | 'reviews' | 'branches' | 'versions'
 
@@ -27,6 +32,12 @@ const likeBusy = ref(false)
 
 const commentCursor = ref<string | null>(null), commentsHasMore = ref(false), commentsLoading = ref(false)
 const commentText = ref(''), commentBusy = ref(false), commentError = ref('')
+const commentInput = ref<HTMLTextAreaElement | null>(null)
+const { insertAtCursor } = useVoiceInsert(commentText, commentInput)
+const dictating = ref(false), sendingVoice = ref(false)
+const voicePlayer = ref<HTMLAudioElement | null>(null), activeVoice = ref<string>()
+const commentMenu = ref<{ comment: CommentView; x: number; y: number; target: HTMLElement }>()
+const menuButton = ref<HTMLButtonElement | null>(null)
 
 const contributionText = ref(''), contributionRefs = ref<string[]>([]), sourceCommentId = ref<string | null>(null)
 const contributionBusy = ref(false), contributionError = ref(''), contributionStatus = ref<JobStatus | null>(null)
@@ -289,19 +300,62 @@ async function toggleLike() {
   } finally { likeBusy.value = false }
 }
 
-async function sendComment() {
+async function sendComment(event?: KeyboardEvent) {
+  if (event?.isComposing) return
+  event?.preventDefault()
   const text = commentText.value.trim()
-  if (!text || commentBusy.value) return
+  if (!text || commentBusy.value || dictating.value) return
   commentBusy.value = true; commentError.value = ''
   try {
     const created = await communityApi.addComment(topicId, text)
-    comments.value = [created, ...comments.value]
-    if (detail.value) detail.value = { ...detail.value, commentCount: detail.value.commentCount + 1 }
+    appendComment(created)
     commentText.value = ''
-    void scrollChatToBottom()
   } catch (cause) {
     commentError.value = cause instanceof Error ? cause.message : '评论发送失败，请重试'
   } finally { commentBusy.value = false }
+}
+
+function appendComment(created: CommentView) {
+  if (disposed || comments.value.some(item => item.commentId === created.commentId)) return
+  comments.value = [created, ...comments.value]
+  if (detail.value) detail.value = { ...detail.value, commentCount: detail.value.commentCount + 1 }
+  if (tab.value === 'discussion') void scrollChatToBottom()
+}
+
+async function sendVoiceComment(key: string, blob: Blob) {
+  appendComment(await communityApi.addVoiceComment(topicId, key, blob))
+}
+
+function insertDictation(text: string) {
+  insertAtCursor(text.trim().slice(0, 16000 - commentText.value.length))
+}
+
+function stopVoice() {
+  if (!activeVoice.value) return
+  activeVoice.value = undefined
+  voicePlayer.value?.pause()
+}
+
+function voiceFailed() {
+  if (!activeVoice.value) return
+  stopVoice()
+  commentError.value = '语音播放失败，请重试'
+}
+
+async function playVoice(comment: CommentView) {
+  const player = voicePlayer.value
+  const wasPlaying = activeVoice.value === comment.commentId
+  stopVoice()
+  if (!player || wasPlaying) return
+  commentError.value = ''
+  activeVoice.value = comment.commentId
+  player.src = apiUrl(`/cases/${topicId}/comments/${comment.commentId}/voice`)
+  try { await player.play() }
+  catch (cause) {
+    if (activeVoice.value === comment.commentId && !(cause instanceof DOMException && cause.name === 'AbortError')) {
+      voiceFailed()
+    }
+  }
 }
 
 async function loadMoreComments() {
@@ -322,6 +376,36 @@ function forwardComment(comment: CommentView) {
   contributionText.value = comment.text
   contributionError.value = ''
   tab.value = 'contribute'
+}
+
+async function openCommentMenu(comment: CommentView, event: MouseEvent | KeyboardEvent) {
+  commentMenu.value = undefined
+  if (comment.authorId !== myId.value) return
+  const target = event.currentTarget as HTMLElement
+  const rect = target.getBoundingClientRect()
+  const mouse = event instanceof MouseEvent && (event.clientX || event.clientY)
+  const menu = { comment, target, x: mouse ? event.clientX : rect.left, y: mouse ? event.clientY : rect.bottom }
+  commentMenu.value = menu
+  await nextTick()
+  const button = menuButton.value
+  if (commentMenu.value?.target !== target || !button) return
+  const bounds = button.getBoundingClientRect()
+  commentMenu.value = {
+    ...menu,
+    x: Math.max(0, Math.min(menu.x, window.innerWidth - bounds.width - 8)),
+    y: Math.max(0, Math.min(menu.y, window.innerHeight - bounds.height - 8)),
+  }
+  button.focus({ preventScroll: true })
+}
+
+function dismissCommentMenu(event?: Event) {
+  if (event?.type === 'pointerdown' && menuButton.value?.contains(event.target as Node)) return
+  commentMenu.value = undefined
+}
+
+function escapeCommentMenu() {
+  commentMenu.value?.target.focus({ preventScroll: true })
+  dismissCommentMenu()
 }
 
 function toggleContributionRef(id: string) {
@@ -480,7 +564,21 @@ function evidenceTypeText(type: string) {
   return { DOCUMENT: '文档', LINK: '新闻链接', TESTIMONY: '当事人陈述', TEACHING: '教学材料' }[type] ?? type
 }
 
-onMounted(() => { void load(); void refreshPlayable(); window.addEventListener('scroll', collapseOnScroll, { passive: true }) })
+onMounted(() => {
+  void load()
+  void refreshPlayable()
+  window.addEventListener('scroll', collapseOnScroll, { passive: true })
+  window.addEventListener('scroll', dismissCommentMenu, true)
+  window.addEventListener('pointerdown', dismissCommentMenu)
+  window.addEventListener('resize', dismissCommentMenu)
+})
+watch(tab, next => {
+  if (next === 'discussion') return
+  dismissCommentMenu()
+  stopVoice()
+  dictating.value = false
+  sendingVoice.value = false
+})
 watch(() => route.query.review, reviewId => {
   if (!loading.value && typeof reviewId === 'string') void openContributionReview(reviewId)
 })
@@ -488,6 +586,9 @@ onBeforeUnmount(() => {
   disposed = true
   clearTimeout(progressTimer)
   window.removeEventListener('scroll', collapseOnScroll)
+  window.removeEventListener('scroll', dismissCommentMenu, true)
+  window.removeEventListener('pointerdown', dismissCommentMenu)
+  window.removeEventListener('resize', dismissCommentMenu)
 })
 </script>
 
@@ -603,35 +704,55 @@ onBeforeUnmount(() => {
       <section v-show="tab === 'discussion'" id="discussion-section" class="tab-panel" data-testid="community-panel-discussion">
         <section class="configuration-section chat-shell">
           <div class="section-heading"><h2>讨论</h2><span class="quiet-label">群聊风格 · 最新在最下方</span></div>
-          <p class="field-help">普通评论只用于讨论，不会自动送给 AI；评论作者可以主动把它转成补充建议。</p>
+          <p class="field-help">右键自己的消息可转为补充或纠错。</p>
           <button v-if="commentsHasMore" class="button button-light chat-more" :disabled="commentsLoading" data-testid="community-comments-more" @click="loadMoreComments">
             {{ commentsLoading ? '正在加载…' : '加载更早讨论' }}
           </button>
           <div ref="chatStream" class="chat-stream" data-testid="community-chat-stream">
+            <audio v-if="tab === 'discussion'" ref="voicePlayer" preload="none" @ended="stopVoice" @error="voiceFailed"></audio>
             <p v-if="!comments.length" class="chat-empty" data-testid="community-comments-empty">还没有评论，来发第一条讨论。</p>
             <div v-for="comment in chatMessages" :key="comment.commentId" class="chat-row" :class="{ mine: comment.authorId === myId }" data-testid="community-comment">
-              <span class="chat-avatar" aria-hidden="true">{{ comment.authorId === myId ? '我' : '志' }}</span>
+              <span class="chat-avatar" aria-hidden="true">{{ comment.authorId === myId ? '我' : (comment.authorUsername?.[0] || '志') }}</span>
               <div class="chat-main">
                 <div class="chat-meta">
-                  <span>{{ comment.authorId === myId ? '我' : `志愿者 ${comment.authorId}` }}</span>
+                  <span>{{ comment.authorId === myId ? '我' : (comment.authorUsername || '志愿者') }}</span>
                   <time>{{ formatShanghai(comment.createdAt) }}</time>
                 </div>
-                <div class="chat-bubble">
-                  <p>{{ comment.text }}</p>
-                  <button v-if="comment.authorId === myId" class="text-button" data-testid="community-forward" @click="forwardComment(comment)">
-                    转为补充或纠错
-                  </button>
+                <div class="chat-bubble" :class="{ 'chat-bubble-voice': comment.durationMs }"
+                  :tabindex="comment.authorId === myId ? 0 : undefined" data-testid="community-comment-bubble"
+                  @contextmenu.prevent="openCommentMenu(comment, $event)"
+                  @keydown.shift.f10.prevent="openCommentMenu(comment, $event)">
+                  <ChatVoiceBubble v-if="comment.durationMs" :duration-ms="comment.durationMs"
+                    :own="comment.authorId === myId" :unplayed="false" :active="activeVoice === comment.commentId"
+                    :playing="activeVoice === comment.commentId" :disabled="false" @toggle="playVoice(comment)" />
+                  <p v-else @mousedown.left.prevent>{{ comment.text }}</p>
                 </div>
               </div>
             </div>
           </div>
+          <Teleport to="body">
+            <button v-if="commentMenu" ref="menuButton" type="button" class="button discussion-context-action"
+              :style="{ left: commentMenu.x + 'px', top: commentMenu.y + 'px' }"
+              data-testid="community-forward" @keydown.esc.prevent="escapeCommentMenu" @blur="dismissCommentMenu()"
+              @click="forwardComment(commentMenu.comment)">转为补充或纠错</button>
+          </Teleport>
           <div class="chat-composer">
             <div class="chat-compose-row">
-              <textarea v-model="commentText" rows="3" maxlength="16000" placeholder="写下你的讨论或线索（请勿填写电话号码、住址等个人信息）"
-                data-testid="community-comment-input" @keydown.enter.exact.prevent="sendComment" />
-              <button class="button button-primary" :disabled="commentBusy || !commentText.trim()" data-testid="community-comment-submit" @click="sendComment">
-                {{ commentBusy ? '正在发送…' : '发送' }}
-              </button>
+              <textarea ref="commentInput" v-model="commentText" rows="3" maxlength="16000" :readonly="commentBusy"
+                placeholder="写下你的讨论或线索（请勿填写电话号码、住址等个人信息）"
+                data-testid="community-comment-input" @keydown.enter.exact="sendComment" />
+              <div class="chat-send-actions">
+                <VoiceRecorder v-if="tab === 'discussion'" compact purpose="DISCUSSION" label="语音输入"
+                  :max-seconds="60" :show-result="false" :disabled="sendingVoice || commentBusy"
+                  @activity="dictating = $event" @transcribed="insertDictation" />
+                <button class="button button-primary" :disabled="commentBusy || dictating || !commentText.trim()"
+                  data-testid="community-comment-submit" @click="sendComment()">
+                  {{ commentBusy ? '正在发送…' : '发送' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="tab === 'discussion'" class="chat-compose-voice">
+              <ChatVoiceButton idle-label="发送语音" :send="sendVoiceComment" :disabled="dictating" @activity="sendingVoice = $event" />
             </div>
             <p class="field-help chat-compose-hint">Enter 发送，Shift+Enter 换行；讨论不会自动送给 AI。</p>
             <p v-if="commentError" class="inline-error" data-testid="community-comment-error" role="alert">{{ commentError }}</p>
@@ -650,7 +771,7 @@ onBeforeUnmount(() => {
           <p class="field-help" data-testid="community-contribution-hint">
             案例少了什么，或哪里写错了？请指出对应内容并说明依据。提交建议不会直接修改原案例。
           </p>
-          <p v-if="sourceCommentId" class="quiet-label" data-testid="community-forward-note">由本人评论 #{{ sourceCommentId }} 转来，可在下方继续说明。</p>
+          <p v-if="sourceCommentId" class="quiet-label" data-testid="community-forward-note">来自本人讨论消息，请填写或完善补充说明。</p>
           <label class="field-label">建议内容</label>
           <textarea v-model="contributionText" rows="5" maxlength="16000" placeholder="说明补充或更正的事实、依据和适用范围"
             data-testid="community-contribution-input" />
@@ -815,7 +936,9 @@ onBeforeUnmount(() => {
           <button v-for="relatedId in selectedProposal.relatedIds" :key="relatedId" class="text-button" @click="openProposalById(relatedId)">查看关联提议 #{{ relatedId }}</button>
           <div v-if="selectedProposal.status === 'SUCCEEDED'">
             <h4>提议讨论</h4>
-            <p v-for="item in proposalComments" :key="item.commentId">志愿者 {{ item.authorId }} · {{ item.text }}</p>
+            <p v-for="item in proposalComments" :key="item.commentId" class="discussion-text">
+              {{ item.authorId === myId ? '我' : (item.authorUsername || '志愿者') }} · {{ item.text }}
+            </p>
             <form @submit.prevent="sendProposalComment">
               <label>评论或补充依据 <textarea v-model="proposalComment" rows="2" maxlength="16000" /></label>
               <button class="button button-light" :disabled="commentBusy || !proposalComment.trim()">发表评论</button>
@@ -928,12 +1051,17 @@ onBeforeUnmount(() => {
 .chat-row.mine .chat-meta { justify-content: flex-end; }
 .chat-bubble { border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 8px 12px; }
 .chat-row.mine .chat-bubble { background: #e8f0f7; border-color: #c9dceb; }
+.chat-row, .discussion-text { cursor: default; user-select: none; caret-color: transparent; }
 .chat-bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
-.chat-bubble .text-button { margin-top: 4px; }
+.chat-row .chat-bubble.chat-bubble-voice { padding: 0; border: 0; background: transparent; }
+.discussion-context-action { position: fixed; z-index: 1000; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 4px 14px #13223826; }
+.discussion-context-action:hover, .discussion-context-action:focus-visible { background: #e8f0f7; }
 .chat-composer { margin-top: 12px; border: 1px solid var(--border); border-radius: 6px; padding: 10px; background: var(--surface); }
-.chat-compose-row { display: flex; gap: 10px; align-items: flex-end; }
-.chat-compose-row textarea { flex: 1; resize: vertical; }
+.chat-compose-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.chat-compose-row textarea { flex: 1 1 12rem; min-width: 0; resize: vertical; }
+.chat-send-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; justify-content: flex-end; margin-left: auto; min-width: 0; }
 .chat-compose-row .button { flex: none; }
+.chat-compose-voice { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 8px; }
 .chat-compose-hint { margin: 6px 0 0; }
 .comment-editor { display: grid; gap: 8px; margin: 8px 0 14px; }
 .refs-fieldset { border: 1px solid var(--border); border-radius: 4px; margin: 10px 0; padding: 8px 12px; }

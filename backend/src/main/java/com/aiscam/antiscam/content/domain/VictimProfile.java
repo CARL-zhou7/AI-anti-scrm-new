@@ -43,6 +43,8 @@ public class VictimProfile {
     private Byte enabled;
     @Version @Column(name = "row_version", nullable = false)
     private int rowVersion;
+    @Column(name = "deleted_at", columnDefinition = "datetime(3)")
+    private Instant deletedAt;
     @Column(name = "created_at", insertable = false, updatable = false, columnDefinition = "datetime(3)")
     private Instant createdAt;
     @Column(name = "updated_at", insertable = false, updatable = false, columnDefinition = "datetime(3)")
@@ -142,6 +144,10 @@ public class VictimProfile {
     public void setEnabled(boolean value) { enabled = (byte) (value ? 1 : 0); }
     public boolean isEnabled() { return enabled == 1; }
     public int getRowVersion() { return rowVersion; }
+    public void markDeleted() {
+        deletedAt = Instant.now();
+        setEnabled(false);
+    }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

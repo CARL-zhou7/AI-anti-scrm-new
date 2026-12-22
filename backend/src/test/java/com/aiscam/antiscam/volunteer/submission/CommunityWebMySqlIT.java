@@ -7,10 +7,12 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
 import com.aiscam.antiscam.auth.domain.UserRole;
 import com.aiscam.antiscam.auth.web.dto.Account;
+import com.aiscam.antiscam.chat.ChatAudio;
 import com.aiscam.antiscam.community.CommunityAdmissionScanner;
 import com.aiscam.antiscam.community.CommunityConfig;
 import com.aiscam.antiscam.community.CommunityViews;
@@ -41,12 +43,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -134,6 +139,7 @@ class CommunityWebMySqlIT {
     @MockitoBean CaseCheckModel checkModel;
     @MockitoBean ContributionMergeModel mergeModel;
     @MockitoBean SimulationOrchestrator orchestrator;
+    @MockitoBean ChatAudio chatAudio;
 
     private long ownerId;
     private long voterBId;
@@ -270,6 +276,66 @@ class CommunityWebMySqlIT {
     }
 
     @Test
+    void aLegacyVotePublishesToTheExperienceCatalogAndAnExistingPublicationCanBeBackfilled() throws Exception {
+        Session owner = login("webowner"), second = login("webvoterB"), third = login("webvoterC");
+        Session reader = login("weboutsider");
+        var submitted = submitBody("合成案例：收到了一条保健品销售通知，随后核对联系人的身份。", "合成材料")
+                .put("category", "假冒医疗人员推销保健品诈骗");
+        long topic = send(owner, HttpMethod.POST, "/anti.scam/v1/cases", submitted, 201).path("topicId").asLong();
+        checkExecutor.runOnce();
+        admissionScanner.runOnce();
+        String path = "/anti.scam/v1/cases/" + topic;
+        var initial = get(owner, path + "/reviews", 200).path("items").get(0);
+        cast(initial, owner, "FOR");
+        String context = "合成候选：收到了一条保健品销售通知，通过官方渠道核对联系人的身份。";
+        Mockito.doReturn(List.of(new ContributionMergeModel.Draft("FACT", "CASE", "identity",
+                context, List.of(), List.of(new CommunityViews.DiffView("案例正文", "核对联系人的身份", "通过官方渠道核对联系人的身份")),
+                "记录核对渠道", List.of()))).when(mergeModel).merge(any());
+        var contribution = send(owner, HttpMethod.POST, path + "/contributions",
+                Map.of("baseVersionId", initial.path("versionId").asText(), "text", "补充通过官方渠道核对身份。",
+                        "requestKey", UUID.randomUUID().toString()), 202);
+        jdbc.update("DELETE FROM community_contribution_context WHERE contribution_id=?", contribution.path("contributionId").asLong());
+        mergeExecutor.runOnce();
+        var legacy = get(owner, path + "/reviews", 200).path("items").get(0);
+        long reviewId = legacy.path("reviewId").asLong();
+        assertNotEquals(initial.path("reviewId"), legacy.path("reviewId"));
+        assertEquals(0, count("SELECT COUNT(*) FROM community_review_binding WHERE review_id=?", reviewId));
+        for (Session voter : List.of(owner, second, third)) cast(legacy, voter, "FOR");
+        CLOCK.advance(Duration.ofHours(24));
+        expiryScanner.runOnce();
+        String catalog = "/anti.scam/v1/community-experiences?topicId=" + topic;
+        var published = get(reader, catalog, 200).get(0);
+        assertEquals("APPLIED", get(owner, "/anti.scam/v1/reviews/" + reviewId, 200).path("applicationStatus").asText());
+        assertEquals("OPEN", get(owner, "/anti.scam/v1/reviews/" + initial.path("reviewId").asText(), 200).path("status").asText());
+        assertEquals(mapper.valueToTree(List.of("REVERSE")), published.path("modes"));
+
+        jdbc.update("UPDATE community_branch SET status='DRAFT',head_revision_id=NULL WHERE main_topic_id=?", topic);
+        jdbc.update("DELETE FROM community_review_binding WHERE review_id=?", reviewId);
+        jdbc.update("DELETE FROM community_revision WHERE review_id=?", reviewId);
+        assertTrue(get(reader, catalog, 200).isEmpty());
+        var migration = new ResourceDatabasePopulator(new ClassPathResource("db/migration/V86__link_legacy_community_publications.sql"));
+        migration.execute(jdbc.getDataSource());
+        var recovered = get(reader, catalog, 200).get(0);
+        migration.execute(jdbc.getDataSource());
+        assertEquals(recovered, get(reader, catalog, 200).get(0));
+        assertEquals(published.path("introduction"), recovered.path("introduction"));
+        assertEquals(1, count("SELECT COUNT(*) FROM community_revision WHERE review_id=?", reviewId));
+        assertEquals(3, count("SELECT COUNT(*) FROM review_vote WHERE review_id=? AND position='FOR'", reviewId));
+        assertEquals(1, get(owner, "/anti.scam/v1/reviews/" + initial.path("reviewId").asText(), 200).path("forCount").asInt());
+
+        String scammer = get(reader, "/anti.scam/v1/scammer-profiles", 200).path("items").get(0).path("id").asText();
+        String victim = get(reader, "/anti.scam/v1/victim-profiles", 200).path("items").get(0).path("id").asText();
+        var start = mapper.createObjectNode().put("startRequestId", UUID.randomUUID().toString())
+                .put("scenarioId", recovered.path("scenarioId").asText())
+                .put("scammerProfileId", scammer).put("victimProfileId", victim)
+                .put("communityExperienceId", recovered.path("id").asText()).put("mode", "WATCH");
+        send(reader, HttpMethod.POST, "/anti.scam/v1/simulations", start, 422);
+        start.put("mode", "REVERSE").put("startRequestId", UUID.randomUUID().toString());
+        var simulation = send(reader, HttpMethod.POST, "/anti.scam/v1/simulations", start, 201);
+        assertEquals(recovered.path("title"), simulation.path("configuration").path("scenario").path("name"));
+    }
+
+    @Test
     void aCustomCategoryPublishesAsReverseWithoutBorrowingUnrelatedWatchRules() throws Exception {
         Session owner = login("webowner"), reader = login("weboutsider");
         var body = submitBody("有人接到自称客服的退款通知。随后通过官方渠道核实订单。", "合成材料")
@@ -288,11 +354,13 @@ class CommunityWebMySqlIT {
     // ------------------------------------------------------------------ web acceptance
 
     @Test
-    void personalProposalsBranchesAndNoticesIdentifyTheirCase() throws Exception {
+    void personalProposalsBranchesVotesAndNoticesIdentifyTheirCase() throws Exception {
         Session owner = login("webowner"), other = login("webvoterB");
         long topic = admit(owner, "合成案例：对方以返利为由要求付款。", "合成来源");
         String path = "/anti.scam/v1/cases/" + topic;
-        String version = get(owner,path+"/reviews",200).path("items").get(0).path("versionId").asText();
+        var review = get(owner,path+"/reviews",200).path("items").get(0);
+        String version = review.path("versionId").asText();
+        cast(review,owner,"FOR");
         send(owner,HttpMethod.POST,path+"/contributions",Map.of("baseVersionId",version,
                 "text","建议补充核对材料的过程。","requestKey",UUID.randomUUID().toString()),202);
 
@@ -301,6 +369,11 @@ class CommunityWebMySqlIT {
         assertEquals(Long.toString(topic),unnamed.path("topicId").asText());
         assertEquals("TASK_REBATE",unnamed.path("caseCategory").asText());
         assertFalse(unnamed.has("caseTitle"));
+        var unnamedVote = get(owner,activity+"REVIEW",200).path("items").get(0);
+        assertEquals(review.path("reviewId").asText(),unnamedVote.path("targetId").asText());
+        assertEquals(Long.toString(topic),unnamedVote.path("topicId").asText());
+        assertEquals("TASK_REBATE",unnamedVote.path("caseCategory").asText());
+        assertFalse(unnamedVote.has("caseTitle"));
         var unnamedNotice = get(owner,"/anti.scam/v1/community/notices",200).path("items").get(0);
         assertEquals("TASK_REBATE",unnamedNotice.path("caseCategory").asText());
         assertFalse(unnamedNotice.has("caseTitle"));
@@ -308,7 +381,7 @@ class CommunityWebMySqlIT {
         jdbc.update("""
                 UPDATE community_case SET approved_title=?,approved_title_version_id=source_version_id WHERE topic_id=?
                 """, "虚假返利任务要求垫付", topic);
-        for (String kind : List.of("CONTRIBUTION","BRANCH")) {
+        for (String kind : List.of("CONTRIBUTION","BRANCH","REVIEW")) {
             var row = get(owner,activity+kind,200).path("items").get(0);
             assertEquals(Long.toString(topic),row.path("topicId").asText());
             assertEquals("虚假返利任务要求垫付",row.path("caseTitle").asText());
@@ -317,6 +390,16 @@ class CommunityWebMySqlIT {
         var notice = get(owner,"/anti.scam/v1/community/notices",200).path("items").get(0);
         assertEquals(Long.toString(topic),notice.path("topicId").asText());
         assertEquals("虚假返利任务要求垫付",notice.path("caseTitle").asText());
+
+        String ranking = "/anti.scam/v1/community/ranking";
+        assertTrue(get(owner,ranking,200).path("items").isEmpty());
+        cast(review,other,"FOR");
+        cast(review,login("webvoterC"),"FOR");
+        CLOCK.advance(Duration.ofHours(24));
+        expiryScanner.runOnce();
+        var ranked = get(owner,ranking,200).path("items").get(0);
+        assertEquals(Long.toString(topic),ranked.path("topicId").asText());
+        assertEquals(3,ranked.path("participantCount7d").asInt());
     }
 
     @Test
@@ -460,6 +543,48 @@ class CommunityWebMySqlIT {
         var restored = get(owner,path+"/branches",200).path("items").get(0);
         assertEquals("ACTIVE",restored.path("status").asText());
         assertEquals(main.path("headRevisionId"),restored.path("headRevisionId"));
+    }
+
+    @Test
+    void discussionReturnsAccountNamesAndKeepsVoicePlaybackWithinTheCase() throws Exception {
+        Session owner = login("webowner"), other = login("webvoterB"), outsider = login("weboutsider");
+        long topicId = admit(owner, "合成案例：先核对原始付款记录。", "合成来源");
+        String discussion = "/anti.scam/v1/cases/" + topicId + "/comments";
+        var text = send(owner, HttpMethod.POST, discussion, Map.of("text", "请核对收款账号。"), 201);
+        assertEquals("webowner", text.path("authorUsername").asText());
+
+        byte[] wav = {82, 73, 70, 70};
+        when(chatAudio.decode(any())).thenReturn(new ChatAudio.Decoded(wav, 1200, "ab".repeat(32)));
+        var upload = new MockMultipartFile("audio", "voice.webm", "audio/webm", new byte[]{1});
+        String key = UUID.randomUUID().toString();
+        var posted = mockMvc.perform(multipart(discussion + "/voice").file(upload).param("requestKey", key)
+                .session(other.http).with(csrf().asHeader())).andReturn();
+        assertEquals(201, posted.getResponse().getStatus());
+        String commentId = mapper.readTree(posted.getResponse().getContentAsByteArray()).path("data").path("commentId").asText();
+        var retry = mockMvc.perform(multipart(discussion + "/voice").file(upload).param("requestKey", key)
+                .session(other.http).with(csrf().asHeader())).andReturn();
+        assertEquals(201, retry.getResponse().getStatus());
+        assertEquals(commentId, mapper.readTree(retry.getResponse().getContentAsByteArray()).path("data").path("commentId").asText());
+
+        var items = get(owner, discussion, 200).path("items");
+        assertEquals(2, items.size());
+        assertEquals("webowner", items.get(1).path("authorUsername").asText());
+        assertEquals("webvoterB", items.get(0).path("authorUsername").asText());
+        assertEquals(1200, items.get(0).path("durationMs").asInt());
+        assertEquals("", items.get(0).path("text").asText());
+        assertEquals(0, count("SELECT COUNT(*) FROM domain_job WHERE kind='COMMUNITY_MERGE'"));
+
+        String playback = discussion + "/" + commentId + "/voice";
+        var audio = mockMvc.perform(request(HttpMethod.GET, playback).session(owner.http)).andReturn().getResponse();
+        assertEquals(200, audio.getStatus());
+        assertEquals("audio/wav", audio.getContentType());
+        assertArrayEquals(wav, audio.getContentAsByteArray());
+        get(outsider, playback, 403);
+
+        long anotherTopic = admit(owner, "另一条合成案例：核对转账说明。", "不同的合成来源");
+        get(owner, "/anti.scam/v1/cases/" + anotherTopic + "/comments/" + commentId + "/voice", 404);
+        jdbc.update("UPDATE community_comment SET status='HIDDEN' WHERE id=?", Long.parseLong(commentId));
+        get(owner, playback, 404);
     }
 
     @Test

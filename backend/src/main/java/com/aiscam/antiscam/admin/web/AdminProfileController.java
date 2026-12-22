@@ -46,6 +46,14 @@ public class AdminProfileController {
         return ApiResponse.ok(service.updateScammer(id, body));
     }
 
+    @DeleteMapping("/scammer-profiles/{id}")
+    public ApiResponse<Void> deleteScammer(@PathVariable String id, @Valid @RequestBody VersionRequest body,
+            @RequestParam MultiValueMap<String, String> query) {
+        PageQuery.validate(query, Set.of());
+        service.deleteScammer(id, body);
+        return ApiResponse.ok(null);
+    }
+
     @PostMapping("/scammer-profiles/{id}/enable")
     public ApiResponse<AdminScammerView> enableScammer(@PathVariable String id, @Valid @RequestBody VersionRequest body, @RequestParam MultiValueMap<String, String> query) {
         PageQuery.validate(query, Set.of());
@@ -80,6 +88,14 @@ public class AdminProfileController {
     public ApiResponse<AdminVictimView> updateVictim(@PathVariable String id, @Valid @RequestBody VictimUpdateRequest body, @RequestParam MultiValueMap<String, String> query) {
         PageQuery.validate(query, Set.of());
         return ApiResponse.ok(service.updateVictim(id, body));
+    }
+
+    @DeleteMapping("/victim-profiles/{id}")
+    public ApiResponse<Void> deleteVictim(@PathVariable String id, @Valid @RequestBody VersionRequest body,
+            @RequestParam MultiValueMap<String, String> query) {
+        PageQuery.validate(query, Set.of());
+        service.deleteVictim(id, body);
+        return ApiResponse.ok(null);
     }
 
     @PostMapping("/victim-profiles/{id}/enable")

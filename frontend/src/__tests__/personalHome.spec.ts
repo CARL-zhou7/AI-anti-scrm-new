@@ -17,7 +17,7 @@ import PersonalHomeView from '../views/PersonalHomeView.vue'
 
 afterEach(() => vi.restoreAllMocks())
 
-it('shows the case name on proposal and branch records, with a labeled fallback for unnamed cases', async () => {
+it('shows the case label on proposals, branches, and votes', async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -26,9 +26,16 @@ it('shows the case name on proposal and branch records, with a labeled fallback 
   auth.ready = true
   vi.spyOn(membershipApi, 'mine').mockResolvedValue({ userId: '7', status: 'ACTIVE', version: '1' })
   const item = { at: '2026-12-13T00:00:00Z', contractVersion: 4, caseCategory: 'TASK_REBATE' }
-  vi.spyOn(personalHomeApi, 'activity').mockImplementation(async kind => ({ items: kind === 'CONTRIBUTION'
-    ? [{ ...item, kind, targetId: '12', topicId: '42', title: '提议 #12', caseTitle: '虚假返利任务要求垫付' }]
-    : [{ ...item, kind, targetId: '51', topicId: '43', title: '主分支' }] }))
+  vi.spyOn(personalHomeApi, 'activity').mockImplementation(async kind => {
+    if (kind === 'CONTRIBUTION') return { items: [
+      { ...item, kind, targetId: '12', topicId: '42', title: '提议 #12', caseTitle: '虚假返利任务要求垫付' },
+    ] }
+    if (kind === 'REVIEW') return { items: [
+      { ...item, kind, targetId: '2', topicId: '42', title: '评议 #2 · 赞成', caseTitle: '虚假返利任务要求垫付' },
+      { ...item, kind, targetId: '3', topicId: '43', title: '评议 #3 · 反对' },
+    ] }
+    return { items: [{ ...item, kind, targetId: '51', topicId: '43', title: '主分支' }] }
+  })
   await router.push('/me?kind=CONTRIBUTION')
   const view = mount(PersonalHomeView, { global: { plugins: [pinia, router] } })
   try {
@@ -39,6 +46,13 @@ it('shows the case name on proposal and branch records, with a labeled fallback 
     await flushPromises()
     expect(view.get('.personal-activity li').text()).toContain('所属案例：刷单返利诈骗 · 案例 #43')
     expect(view.get('.personal-activity a').attributes('href')).toBe('/community/cases/43?branch=51')
+    await router.push('/me?kind=REVIEW')
+    await flushPromises()
+    const [namedVote, unnamedVote] = view.findAll('.personal-activity li')
+    expect(namedVote.text()).toContain('评议 #2 · 赞成')
+    expect(namedVote.text()).toContain('所属案例：虚假返利任务要求垫付 · 案例 #42')
+    expect(namedVote.get('a').attributes('href')).toBe('/community/cases/42?review=2')
+    expect(unnamedVote.text()).toContain('所属案例：刷单返利诈骗 · 案例 #43')
   } finally {
     view.unmount()
   }

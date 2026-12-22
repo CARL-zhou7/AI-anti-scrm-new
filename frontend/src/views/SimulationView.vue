@@ -128,6 +128,7 @@ async function start() {
   } catch (e) {
     if (e instanceof ApiError && e.code === 'ACTIVE_SIMULATION_EXISTS') block('你已有一场进行中的演绎（可能在其他窗口或标签页），请先在原页面完成或退出。', 'home')
     else if (e instanceof ApiError && e.code === 'PROFILE_UNAVAILABLE') block('所选画像已不可用，请返回重新选择', 'configuration')
+    else if (e instanceof ApiError && e.code === 'SCENARIO_UNAVAILABLE') block(e.message, 'configuration')
     else if (e instanceof ApiError && e.code === 'EXPERIENCE_UNAVAILABLE') block(e.message, 'configuration')
     else { notice.value = message(e); phase.value = 'ready' }
     return

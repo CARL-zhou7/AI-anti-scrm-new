@@ -42,7 +42,8 @@ public class CommunityRepository {
                                String text, int stars, boolean unsourced, List<CommunityViews.Source> sources,
                                Instant admittedAt) {}
 
-    public record CommentRow(long id, long topicId, long authorId, String body, String status, Instant createdAt) {
+    public record CommentRow(long id, long topicId, long authorId, String authorUsername, String body,
+                             String status, Instant createdAt, Integer durationMs) {
         public boolean visible() {
             return "VISIBLE".equals(status);
         }
@@ -353,11 +354,21 @@ public class CommunityRepository {
     }
 
     public Optional<CommentRow> comment(long commentId) {
+        return jdbc.query(COMMENT_SELECT + " WHERE c.id = ?", CommunityRepository::mapComment, commentId)
+                .stream().findFirst();
+    }
+
+    public void saveCommentVoice(long commentId, int durationMs, byte[] wav) {
+        jdbc.update("UPDATE community_comment SET voice_duration_ms = ?, voice_wav = ? WHERE id = ?",
+                durationMs, wav, commentId);
+    }
+
+    public Optional<byte[]> commentVoice(long topicId, long commentId) {
         return jdbc.query("""
-                SELECT id, topic_id, author_id, body, status, created_at FROM community_comment WHERE id = ?
-                """, (rs, n) -> new CommentRow(rs.getLong("id"), rs.getLong("topic_id"), rs.getLong("author_id"),
-                rs.getString("body"), rs.getString("status"), instant(rs, "created_at")),
-                commentId).stream().findFirst();
+                SELECT voice_wav FROM community_comment
+                WHERE topic_id = ? AND id = ? AND contribution_id IS NULL AND status = 'VISIBLE'
+                  AND voice_duration_ms IS NOT NULL
+                """, (rs, n) -> rs.getBytes("voice_wav"), topicId, commentId).stream().findFirst();
     }
 
     /** Discussion tab order: newest first, paged backwards with a (createdAt, id) before-cursor. */
@@ -367,20 +378,27 @@ public class CommunityRepository {
 
     public List<CommentRow> comments(long topicId, Instant before, long beforeId, int size, Long proposal) {
         if (before == null) {
-            return jdbc.query("""
-                    SELECT id, topic_id, author_id, body, status, created_at FROM community_comment
-                    WHERE topic_id = ? AND contribution_id <=> ? AND status <> 'HIDDEN' ORDER BY created_at DESC, id DESC LIMIT ?
-                    """, (rs, n) -> new CommentRow(rs.getLong("id"), rs.getLong("topic_id"),
-                    rs.getLong("author_id"), rs.getString("body"), rs.getString("status"),
-                    instant(rs, "created_at")), topicId, proposal, size);
+            return jdbc.query(COMMENT_SELECT + """
+                    WHERE c.topic_id = ? AND c.contribution_id <=> ? AND c.status <> 'HIDDEN'
+                    ORDER BY c.created_at DESC, c.id DESC LIMIT ?
+                    """, CommunityRepository::mapComment, topicId, proposal, size);
         }
-        return jdbc.query("""
-                SELECT id, topic_id, author_id, body, status, created_at FROM community_comment
-                WHERE topic_id = ? AND contribution_id <=> ? AND status <> 'HIDDEN' AND (created_at < ? OR (created_at = ? AND id < ?))
-                ORDER BY created_at DESC, id DESC LIMIT ?
-                """, (rs, n) -> new CommentRow(rs.getLong("id"), rs.getLong("topic_id"),
-                rs.getLong("author_id"), rs.getString("body"), rs.getString("status"),
-                instant(rs, "created_at")), topicId, proposal, before, before, beforeId, size);
+        return jdbc.query(COMMENT_SELECT + """
+                WHERE c.topic_id = ? AND c.contribution_id <=> ? AND c.status <> 'HIDDEN'
+                  AND (c.created_at < ? OR (c.created_at = ? AND c.id < ?))
+                ORDER BY c.created_at DESC, c.id DESC LIMIT ?
+                """, CommunityRepository::mapComment, topicId, proposal, before, before, beforeId, size);
+    }
+
+    private static final String COMMENT_SELECT = """
+            SELECT c.id, c.topic_id, c.author_id, u.username, c.body, c.status, c.created_at, c.voice_duration_ms
+            FROM community_comment c JOIN sys_user u ON u.id = c.author_id
+            """;
+
+    private static CommentRow mapComment(ResultSet rs, int rowNum) throws SQLException {
+        return new CommentRow(rs.getLong("id"), rs.getLong("topic_id"), rs.getLong("author_id"),
+                rs.getString("username"), rs.getString("body"), rs.getString("status"),
+                instant(rs, "created_at"), rs.getObject("voice_duration_ms", Integer.class));
     }
 
     /** Visible-comment total for the case home, independent of the current discussion page. */

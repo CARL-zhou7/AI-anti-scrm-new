@@ -28,4 +28,12 @@ public class AdminScenarioController {
         PageQuery.validate(query, Set.of());
         return ApiResponse.ok(service.update(id, body));
     }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(@PathVariable String id, @Valid @RequestBody VersionRequest body,
+            @RequestParam MultiValueMap<String, String> query) {
+        PageQuery.validate(query, Set.of());
+        service.delete(id, body);
+        return ApiResponse.ok(null);
+    }
 }

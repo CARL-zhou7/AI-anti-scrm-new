@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
-class ChatAudio {
+public class ChatAudio {
     private static final Logger log = LoggerFactory.getLogger(ChatAudio.class);
     private static final int MAX_UPLOAD = 5 * 1024 * 1024;
     private static final int SAMPLE_RATE = 16000;
@@ -32,7 +32,7 @@ class ChatAudio {
         this.executable = executable;
     }
 
-    Decoded decode(MultipartFile audio) {
+    public Decoded decode(MultipartFile audio) {
         if (audio.getSize() > MAX_UPLOAD) throw invalid(413, "FILE_TOO_LARGE", "语音文件不能超过 5 MiB");
         if (!decoders.tryAcquire()) throw invalid(503, "SERVICE_UNAVAILABLE", "语音处理繁忙，请稍后重试");
         try {
@@ -157,5 +157,5 @@ class ChatAudio {
         return new ApiException(status, code, message);
     }
 
-    record Decoded(byte[] wav, int durationMs, String inputDigest) {}
+    public record Decoded(byte[] wav, int durationMs, String inputDigest) {}
 }

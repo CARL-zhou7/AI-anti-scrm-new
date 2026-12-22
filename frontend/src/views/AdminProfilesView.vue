@@ -153,6 +153,19 @@ async function toggle(row: AdminProfile) {
   catch (e) { failure(e) }
   finally { saving.value = false }
 }
+async function remove(row: AdminProfile) {
+  if (busy.value || formOpen.value) return
+  if (!window.confirm(`删除「${row.name}」？删除后将无法选择此画像开始新演练，历史演练仍可查看。`)) return
+  saving.value = true; clearFeedback()
+  try {
+    await adminApi.deleteProfile(props.kind, row.id, row.version)
+    rows.value = rows.value.filter(old => old.id !== row.id)
+    if (expanded.value === row.id) expanded.value = null
+    failedAvatars.value.delete(row.id)
+    success.value = '画像已删除'
+  } catch (e) { failure(e) }
+  finally { saving.value = false }
+}
 const displayedRows = computed(() => formOpen.value && !editing.value ? [null, ...rows.value] : rows.value)
 onMounted(() => load())
 </script>
@@ -160,7 +173,7 @@ onMounted(() => load())
 <template>
   <div class="home-layout admin-layout" :data-testid="'admin-' + kind + 's'" :aria-busy="busy">
     <div class="admin-row-heading"><h1>{{ title }}管理</h1><button class="button button-primary" :data-testid="kind + '-new'" :disabled="busy || formOpen" @click="create">新增{{ title }}</button></div>
-    <p class="admin-intro">维护完整人物信息。画像不提供永久删除；每类至少保留一个可用画像，停用的画像可重新启用。</p>
+    <p class="admin-intro">每类至少保留一个可用画像。停用的画像可重新启用。</p>
     <p v-if="loading" class="motion-pending" role="status">正在加载…</p>
     <VersionConflictNotice v-if="conflict" :current-version="currentVersion" :disabled="busy" @reload="reloadConflict" />
     <p v-else-if="error" class="error-message" role="alert" :data-testid="kind + '-error'">{{ error }}</p>
@@ -186,11 +199,16 @@ onMounted(() => load())
         <img v-if="!failedAvatars.has(row.id)" :key="row.avatar.key" class="admin-profile-avatar" :src="row.avatar.url" :alt="row.name + '的头像'" @error="failedAvatars.add(row.id)" />
         <span v-else class="field-error">头像加载失败</span>
         <div class="admin-profile-copy"><h2>{{ row.name }}</h2><p>{{ row.identity }}</p><span :class="['admin-badge', { inactive: !row.enabled }]" data-testid="profile-enabled-badge">{{ row.enabled ? '启用' : '停用' }}</span> <span class="quiet-label" data-testid="profile-version">版本 {{ row.version }}</span></div>
-        <div class="admin-actions"><button class="text-button" :aria-expanded="expanded === row.id" @click="expanded = expanded === row.id ? null : row.id">{{ expanded === row.id ? '收起详情' : '查看详情' }}</button><button class="button button-light" data-testid="profile-edit" :disabled="busy || formOpen" @click="edit(row)">编辑</button><button class="button admin-toggle" data-testid="profile-toggle" :disabled="busy || formOpen" @click="toggle(row)">{{ row.enabled ? '停用' : '启用' }}</button></div>
+        <div class="admin-actions">
+          <button class="text-button" :aria-expanded="expanded === row.id" @click="expanded = expanded === row.id ? null : row.id">{{ expanded === row.id ? '收起详情' : '查看详情' }}</button>
+          <button class="button button-light" data-testid="profile-edit" :disabled="busy || formOpen" @click="edit(row)">编辑</button>
+          <button class="button admin-toggle" data-testid="profile-toggle" :disabled="busy || formOpen" @click="toggle(row)">{{ row.enabled ? '停用' : '启用' }}</button>
+          <button class="button admin-toggle admin-delete" data-testid="profile-delete" :disabled="busy || formOpen" @click="remove(row)">删除</button>
+        </div>
       </div>
       </template>
     </section>
-    <p v-if="!loading && !error && !rows.length && !formOpen" class="empty-state">暂无画像，请新增。</p>
+    <p v-if="!loading && !error && !rows.length && !cursor && !formOpen" class="empty-state">暂无画像，请新增。</p>
     <button v-if="cursor" class="button button-light" :disabled="busy || formOpen" @click="load(true)">加载更多</button>
       </div>
       <aside v-if="selectedProfile && !formOpen" class="admin-panel admin-inspector">

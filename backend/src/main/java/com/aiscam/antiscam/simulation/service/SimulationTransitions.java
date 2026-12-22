@@ -155,6 +155,9 @@ public class SimulationTransitions {
                 .ifPresent(active -> { throw ApiException.activeSimulationExists(active.getId().toString()); });
         var calibrated = calibrator.calibrate(req.timing(), httpSessionId, userId, receivedAt);
         var scenario = scenarios.shareLockById(scenarioId).orElseThrow(ApiException::notFound);
+        boolean scenarioEnabled = req.selectedMode() == SimulationMode.REVERSE
+                ? scenario.isReverseEnabled() : scenario.isWatchEnabled();
+        if (scenario.isDeleted() || !scenarioEnabled) throw ApiException.scenarioUnavailable();
         var experience = req.communityExperienceId() == null ? null
                 : communityExperiences.forStart(req.communityExperienceId(), scenarioId, req.selectedMode());
         var scammer = scammers.shareLockById(scammerId).orElseThrow(ApiException::notFound);
@@ -352,9 +355,8 @@ public class SimulationTransitions {
     public record InputAcceptance(boolean created, ReverseInputResult input) {}
 
     public InputAcceptance submitReverse(long userId, long sessionId, int roundNo, String key, String version, String text,
-            ReverseAction action) {
+            ReverseAction action, String actionText) {
         var session = lockReverse(sessionId, userId);
-        String actionText = action == null ? null : action.displayText();
         var replay = rounds.findBySessionIdAndInputRequestKey(sessionId, key).orElse(null);
         if (replay != null) {
             var saved = messages.findByRoundIdAndSpeakerRole(replay.getId(), SpeakerRole.SCAMMER).orElseThrow();
@@ -374,7 +376,7 @@ public class SimulationTransitions {
                     snapshots.read(session.getScenarioSnapshot()).path("scenario_code").asText());
             if (!action.appliesTo(scenario))
                 throw new ApiException(409, "ACTION_NOT_ALLOWED", "当前场景不支持该演练动作");
-            if (action != ReverseAction.SHARE_SAMPLE) {
+            if (!action.editable()) {
                 var roundIds = rounds.findBySessionIdOrderByRoundNoAsc(sessionId).stream().map(SimulationRound::getId).toList();
                 var demo = ReverseEducation.demo(messages.findByRoundIdInAndSpeakerRoleAndActionTextIsNotNull(
                         roundIds, SpeakerRole.SCAMMER));

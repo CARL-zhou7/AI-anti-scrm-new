@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { chatApi } from '../api/chat'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { newChatUuid } from '../utils/chatUuid'
 
-const props = defineProps<{ dialogId: string }>()
-const emit = defineEmits<{ sent: [] }>()
-const label = ref('按住说话')
+const props = withDefaults(defineProps<{
+  send: (key: string, blob: Blob) => Promise<unknown>; disabled?: boolean; idleLabel?: string
+}>(), { idleLabel: '按住说话' })
+const emit = defineEmits<{ sent: []; activity: [active: boolean] }>()
+const label = ref('')
 const recording = ref(false)
 const error = ref('')
 const uploading = ref(false)
 const failed = ref<{ key: string; blob: Blob }>()
 let permit = 0
-let active = false
+const active = ref(false)
+watch(() => active.value || uploading.value, value => emit('activity', value))
 let recorder: MediaRecorder | undefined
 let stream: MediaStream | undefined
 let timer: ReturnType<typeof setInterval> | undefined
@@ -28,7 +30,7 @@ async function upload(file: { key: string; blob: Blob }) {
   error.value = ''
   failed.value = undefined
   try {
-    await chatApi.sendVoice(props.dialogId, file.key, file.blob)
+    await props.send(file.key, file.blob)
     if (mounted) emit('sent')
   } catch (problem) {
     if (!mounted) return
@@ -40,14 +42,14 @@ async function upload(file: { key: string; blob: Blob }) {
 }
 
 function finish(send: boolean) {
-  if (!active) return
-  active = false
+  if (!active.value) return
+  active.value = false
   recording.value = false
   permit++
   clearInterval(timer)
   const current = recorder
   recorder = undefined
-  label.value = '按住说话'
+  label.value = ''
   if (current?.state === 'recording') {
     if (!send) current.onstop = null
     else uploading.value = true
@@ -57,7 +59,7 @@ function finish(send: boolean) {
 }
 
 async function begin() {
-  if (uploading.value || active || !mounted) return
+  if (props.disabled || uploading.value || active.value || !mounted) return
   failed.value = undefined
   error.value = ''
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -66,7 +68,7 @@ async function begin() {
       : '当前浏览器无法录制语音，请使用支持麦克风录制的浏览器。'
     return
   }
-  active = true
+  active.value = true
   const token = ++permit
   label.value = '正在准备麦克风'
   try {
@@ -110,7 +112,7 @@ async function begin() {
 
 function toggle() {
   if (uploading.value) return
-  if (active) {
+  if (active.value) {
     if (recorder) finish(true)
     return
   }
@@ -120,6 +122,7 @@ function toggle() {
 function cancel() { finish(false) }
 onMounted(() => window.addEventListener('blur', cancel))
 onBeforeUnmount(() => {
+  if (active.value || uploading.value) emit('activity', false)
   mounted = false
   cancel()
   release()
@@ -129,10 +132,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="chat-voice-control">
-    <button type="button" class="button button-light hold-voice" :class="{ recording }" :disabled="uploading"
-      :title="active ? '点击发送' : '点击开始录音'" @click="toggle" @keydown.esc.prevent="cancel">{{ uploading ? '正在发送语音…' : label }}</button>
+    <button type="button" class="button button-light hold-voice" :class="{ recording }" :disabled="uploading || disabled"
+      :title="active ? '点击发送' : '点击开始录音'" @click="toggle" @keydown.esc.prevent="cancel">{{ uploading ? '正在发送语音…' : (label || idleLabel) }}</button>
     <small v-if="error" role="alert">{{ error }}
-      <button v-if="failed" type="button" class="text-button" @click="upload(failed)">重试</button>
+      <button v-if="failed" type="button" class="text-button" :disabled="disabled" @click="upload(failed)">重试</button>
     </small>
   </div>
 </template>

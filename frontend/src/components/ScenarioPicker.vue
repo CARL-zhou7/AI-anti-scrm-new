@@ -6,6 +6,7 @@ defineEmits<{ select: [id: string] }>()
 
 <template>
   <div class="scenario-options" data-testid="scenario-list">
+    <p v-if="!scenarios.length" class="empty-state">暂无可用场景。</p>
     <button v-for="scenario in scenarios" :key="scenario.id" class="scenario-option" data-testid="scenario-option"
       :aria-pressed="selected === scenario.id" :disabled="disabled" @click="$emit('select', scenario.id)">
       <span class="quiet-label">内容侧重：{{ scenario.focus }}</span>

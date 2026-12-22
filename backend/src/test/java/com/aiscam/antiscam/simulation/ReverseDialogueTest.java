@@ -7,6 +7,7 @@ import com.aiscam.antiscam.agent.AgentCallException;
 import com.aiscam.antiscam.agent.AgentModels.AgentScene;
 import com.aiscam.antiscam.agent.AgentModels.DialogueLine;
 import com.aiscam.antiscam.agent.AgentRunner;
+import com.aiscam.antiscam.common.error.ApiException;
 import com.aiscam.antiscam.config.SimulationProperties;
 import com.aiscam.antiscam.content.domain.ScenarioCode;
 import com.aiscam.antiscam.content.web.dto.VictimView;
@@ -57,16 +58,34 @@ class ReverseDialogueTest {
         var history = List.of(
                 new DialogueLine(1, SpeakerRole.SCAMMER, "有空看看任务说明吗？", null, "隐藏意图"),
                 new DialogueLine(1, SpeakerRole.VICTIM, "我得先把店里的账理完。", null, "隐藏心理"),
-                new DialogueLine(2, SpeakerRole.SCAMMER, "你平时几点关门？", null, null));
+                new DialogueLine(2, SpeakerRole.SCAMMER, "你平时几点关门？", "展示虚构群聊反馈：有人询问核实渠道。", null));
         String line = "店里还在忙。你刚说的任务有公开说明吗？我忙完可以自己看。";
         var runner = new AgentRunner(request -> {
             assertTrue(request.prompt().contains(SCENE.victimProfile()));
             for (var turn : history) assertTrue(request.prompt().contains(turn.content()));
+            assertTrue(request.prompt().contains(history.getLast().action()));
             assertFalse(request.prompt().contains("隐藏意图"));
             assertFalse(request.prompt().contains("隐藏心理"));
             return reply(line, "CONTINUE");
         }, new SimulationProperties().getLlm());
         assertEquals(line, runner.reverseVictim(SCENE, history, 2, false, 1000, 0).turn().line());
+    }
+
+    @Test
+    void acceptsEditableFictionalActionsAndKeepsSystemActionsFixed() {
+        assertEquals(ReverseAction.SHARE_SAMPLE.displayText(), ReverseEducation.actionText(ReverseAction.SHARE_SAMPLE, null));
+        assertEquals("展示虚构群聊反馈：先阅读群聊中的问题。 再汇总待确认的信息。",
+                ReverseEducation.actionText(ReverseAction.SHARE_FEEDBACK, "先阅读群聊中的问题。\n再汇总待确认的信息。"));
+        assertEquals("提供虚构平台说明：演练站点 portal.example 用于展示虚构说明。",
+                ReverseEducation.actionText(ReverseAction.SHARE_PLATFORM, "演练站点 portal.example 用于展示虚构说明。"));
+        assertTrue(ReverseAction.CUSTOM.appliesTo(ScenarioCode.IMPERSONATION_LOAN));
+        assertEquals(ReverseAction.SHOW_RETURN.displayText(), ReverseEducation.actionText(ReverseAction.SHOW_RETURN, null));
+        assertThrows(ApiException.class, () -> ReverseEducation.actionText(ReverseAction.SHOW_RETURN, "增加其他数值"));
+        assertThrows(ApiException.class, () -> ReverseEducation.actionText(ReverseAction.CUSTOM, ""));
+        assertThrows(ApiException.class, () -> ReverseEducation.actionText(ReverseAction.CUSTOM, "字".repeat(241)));
+        assertThrows(ApiException.class, () -> ReverseEducation.actionText(ReverseAction.SHARE_PLATFORM, "portal.example.org"));
+        assertThrows(ApiException.class, () -> ReverseEducation.actionText(ReverseAction.CUSTOM, "portal.example"));
+        assertThrows(ApiException.class, () -> ReverseEducation.actionText(ReverseAction.SHARE_PLATFORM, "https://portal.example"));
     }
 
     @Test

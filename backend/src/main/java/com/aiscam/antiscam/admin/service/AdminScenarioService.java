@@ -20,9 +20,7 @@ public class AdminScenarioService {
     }
 
     public List<AdminScenarioView> list() {
-        var rows = scenarios.findAllByOrderByIdAsc();
-        if (rows.size() != 3) throw ApiException.dataInconsistent("基础场景数据不完整");
-        return rows.stream().map(AdminScenarioView::from).toList();
+        return scenarios.findByDeletedAtIsNullOrderByIdAsc().stream().map(AdminScenarioView::from).toList();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -32,6 +30,8 @@ public class AdminScenarioService {
         var row = scenarios.lockById(PageQuery.id(id)).orElseThrow(ApiException::notFound);
         if (row.getRowVersion() != request.version()) throw ApiException.versionConflict(row.getRowVersion());
         row.rename(request.name(), request.description());
+        if (request.watchEnabled() != null) row.setWatchEnabled(request.watchEnabled());
+        if (request.reverseEnabled() != null) row.setReverseEnabled(request.reverseEnabled());
         em.flush();
         // Identical edits still consume a version, so an old form cannot be silently reused.
         if (row.getRowVersion() == request.version()) {
@@ -40,5 +40,12 @@ public class AdminScenarioService {
         }
         em.refresh(row);
         return AdminScenarioView.from(row);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void delete(String id, VersionRequest request) {
+        var row = scenarios.lockById(PageQuery.id(id)).orElseThrow(ApiException::notFound);
+        if (row.getRowVersion() != request.version()) throw ApiException.versionConflict(row.getRowVersion());
+        row.markDeleted();
     }
 }

@@ -1,6 +1,7 @@
 package com.aiscam.antiscam.community;
 
 import com.aiscam.antiscam.auth.web.dto.Account;
+import com.aiscam.antiscam.chat.ChatAudio;
 import com.aiscam.antiscam.common.error.ApiException;
 import com.aiscam.antiscam.common.web.SignedCursor;
 import com.aiscam.antiscam.volunteer.submission.SubmissionAccess;
@@ -12,6 +13,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -128,8 +130,12 @@ public class CommunityService {
             next = cursors.encode(scope, account.id(), last.createdAt().toEpochMilli() + ":" + last.id());
         }
         return new CommunityViews.CommentPage(rows.stream().limit(limit)
-                .map(row -> new CommunityViews.CommentView(Long.toString(row.id()), Long.toString(row.authorId()),
-                        commentText(row), row.createdAt())).toList(), next);
+                .map(this::commentView).toList(), next);
+    }
+
+    private CommunityViews.CommentView commentView(CommunityRepository.CommentRow row) {
+        return new CommunityViews.CommentView(Long.toString(row.id()), Long.toString(row.authorId()),
+                row.authorUsername(), commentText(row), row.createdAt(), row.visible() ? row.durationMs() : null);
     }
 
     /**
@@ -140,6 +146,7 @@ public class CommunityService {
         if (!row.visible()) {
             return CommunityRedactor.PENDING_DISPLAY;
         }
+        if (row.durationMs() != null) return "";
         return CommunityRedactor.display(row.body());
     }
 
@@ -164,12 +171,54 @@ public class CommunityService {
             community.insertAudit(userId, "USER", "COMMUNITY_COMMENT_PENDING", "community_comment:" + commentId,
                     "NONE", "PENDING", sanitized.reason(), requestId(commentId), now);
             return new CommunityViews.CommentView(Long.toString(commentId), Long.toString(userId),
-                    CommunityRedactor.PENDING_DISPLAY, now);
+                    account.username(), CommunityRedactor.PENDING_DISPLAY, now, null);
         }
         long commentId = community.insertComment(topicId, userId, sanitized.text(), "VISIBLE", now, proposal);
         community.insertAudit(userId, "USER", "COMMUNITY_COMMENT", "community_comment:" + commentId,
                 "NONE", "CREATED", "同案评论", requestId(commentId), now);
-        return new CommunityViews.CommentView(Long.toString(commentId), Long.toString(userId), sanitized.text(), now);
+        return new CommunityViews.CommentView(Long.toString(commentId), Long.toString(userId),
+                account.username(), sanitized.text(), now, null);
+    }
+
+    @Transactional(readOnly = true)
+    public void checkDiscussionAccess(Account account, String id) {
+        access.account(account, false, true);
+        requireAdmitted(parseId(id));
+    }
+
+    @Transactional
+    public CommunityViews.CommentView addVoiceComment(Account account, String id, String requestKey, ChatAudio.Decoded voice) {
+        long userId = access.account(account, true, true);
+        long topicId = parseId(id);
+        requireAdmitted(topicId);
+        if (!requestKey.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            throw new ApiException(422, "VALIDATION_FAILED", "requestKey 必须是标准 UUID");
+        }
+        String actor = "USER:" + userId;
+        String operation = "POST /cases/" + topicId + "/comments/voice";
+        byte[] hash = HexFormat.of().parseHex(voice.inputDigest());
+        var receipt = community.receipt(actor, operation, requestKey);
+        if (receipt.isPresent()) {
+            if (!MessageDigest.isEqual(hash, receipt.get().hash())) {
+                throw new ApiException(409, "IDEMPOTENCY_CONFLICT", "该请求编号已用于其他录音");
+            }
+            return community.comment(parseId(receipt.get().resultRef().substring("community_comment:".length())))
+                    .filter(CommunityRepository.CommentRow::visible).map(this::commentView).orElseThrow(ApiException::notFound);
+        }
+        Instant now = clock.now();
+        long commentId = community.insertComment(topicId, userId, "", "VISIBLE", now);
+        community.saveCommentVoice(commentId, voice.durationMs(), voice.wav());
+        String ref = "community_comment:" + commentId;
+        community.insertReceipt(actor, operation, requestKey, hash, ref, now);
+        community.insertAudit(userId, "USER", "COMMUNITY_COMMENT", ref, "NONE", "CREATED", "同案语音评论", requestKey, now);
+        return new CommunityViews.CommentView(Long.toString(commentId), Long.toString(userId),
+                account.username(), "", now, voice.durationMs());
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] commentVoice(Account account, String id, String commentId) {
+        checkDiscussionAccess(account, id);
+        return community.commentVoice(parseId(id), parseId(commentId)).orElseThrow(ApiException::notFound);
     }
 
     @Transactional

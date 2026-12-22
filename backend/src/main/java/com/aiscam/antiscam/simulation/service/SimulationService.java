@@ -173,7 +173,8 @@ public class SimulationService {
             throw ApiException.field("expectedStateVersion", "VALUE_INVALID", "状态版本格式不正确");
         String line = ReverseEducation.validateInput(request.text());
         return transitions.submitReverse(userId, PageQuery.id(id), reverseRound(request.roundNo()),
-                request.requestKey().toLowerCase(java.util.Locale.ROOT), request.expectedStateVersion(), line, action);
+                request.requestKey().toLowerCase(java.util.Locale.ROOT), request.expectedStateVersion(), line,
+                action, ReverseEducation.actionText(action, request.actionDescription()));
     }
 
     public void markReverseTyping(long userId, String id, ReverseRoundRequest request) {

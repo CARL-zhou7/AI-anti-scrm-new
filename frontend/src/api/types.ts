@@ -91,7 +91,10 @@ export type ScammerPagePayload = ProfilePage<ScammerProfilePayload>
 export type VictimPagePayload = ProfilePage<VictimProfilePayload>
 
 export interface ContentVersion { version: number; createdAt: string; updatedAt: string }
-export interface AdminScenario extends Scenario, ContentVersion {}
+export interface AdminScenario extends Scenario, ContentVersion {
+  watchEnabled: boolean
+  reverseEnabled: boolean
+}
 export interface AdminScammerProfile extends ScammerProfilePayload, ContentVersion { enabled: boolean }
 export interface AdminVictimScenarioProfile extends VictimScenarioProfile {
   initialTrustScore: number; positiveFactor: number; negativeFactor: number; smallAmountCapYuan: number
@@ -215,14 +218,15 @@ export interface ReverseReport {
   funds: Funds
   flows: { roundNo: number; type: string; amountYuan: number; afterCompleteRounds: boolean }[]
 }
-export type ReverseActionKind = 'SHARE_SAMPLE' | 'OPEN_DEMO' | 'SHOW_RETURN'
+export type ReverseActionKind = 'SHARE_SAMPLE' | 'SHARE_FEEDBACK' | 'SHARE_PLATFORM' | 'CUSTOM' | 'OPEN_DEMO' | 'SHOW_RETURN'
 export interface ReverseDemo { opened: boolean; points: number }
 export type ReverseInputRequest = {
   requestKey: string
   roundNo: number
   expectedStateVersion: string
   text: string
-} & ({ inputType: 'TEXT'; actionKind?: never } | { inputType: 'ACTION'; actionKind: ReverseActionKind })
+} & ({ inputType: 'TEXT'; actionKind?: never; actionDescription?: never }
+  | { inputType: 'ACTION'; actionKind: ReverseActionKind; actionDescription?: string })
 export interface ReverseCatalog { scenarios: Scenario[]; scammers: ScammerProfilePayload[]; victims: VictimProfilePayload[] }
 export interface ReportView {
   mode?: 'REVERSE'

@@ -18,13 +18,13 @@ public interface ScammerProfileRepository extends Repository<ScammerProfile, Lon
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select p from ScammerProfile p where p.id = :id")
     Optional<ScammerProfile> shareLockById(@Param("id") long id);
-    Optional<ScammerProfile> findById(long id);
+    Optional<ScammerProfile> findByIdAndDeletedAtIsNull(long id);
     ScammerProfile save(ScammerProfile profile);
-    List<ScammerProfile> findByIdGreaterThanOrderByIdAsc(long id, Pageable page);
+    List<ScammerProfile> findByIdGreaterThanAndDeletedAtIsNullOrderByIdAsc(long id, Pageable page);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select p from ScammerProfile p where p.id = :id")
+    @Query("select p from ScammerProfile p where p.id = :id and p.deletedAt is null")
     Optional<ScammerProfile> lockById(@Param("id") long id);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select p from ScammerProfile p order by p.id asc")
+    @Query("select p from ScammerProfile p where p.deletedAt is null order by p.id asc")
     List<ScammerProfile> lockAllByOrderByIdAsc();
 }

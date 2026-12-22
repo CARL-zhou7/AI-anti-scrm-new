@@ -37,7 +37,7 @@ public class ReverseCatalogController {
     @Transactional(readOnly = true)
     public ResponseEntity<ApiResponse<Catalog>> catalog(Authentication auth) {
         if (((Account) auth.getPrincipal()).role() != UserRole.USER) throw ApiException.notFound();
-        var sceneList = scenarios.findAllByOrderByIdAsc().stream()
+        var sceneList = scenarios.findByDeletedAtIsNullAndReverseEnabledTrueOrderByIdAsc().stream()
                 .map(s -> ReverseEducation.scenario(s.getId().toString(), s.getScenarioCode())).toList();
         var scammerList = scammers.findByEnabled((byte) 1).stream().sorted(Comparator.comparing(p -> p.getId()))
                 .map(ScammerView::from).map(ReverseEducation::publicPortrait).toList();

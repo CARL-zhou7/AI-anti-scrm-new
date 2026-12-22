@@ -34,7 +34,6 @@ public class VoiceTranscriptService {
 
     @Transactional
     public TranscriptView upload(Account account, MultipartHttpServletRequest request) {
-        long owner = access.account(account, true, false);
         Map<String, MultipartFile> files = request.getFileMap();
         Map<String, String[]> parameters = request.getParameterMap();
         if (!files.keySet().equals(Set.of("audio")) || !parameters.keySet().equals(Set.of("purpose", "requestKey"))) {
@@ -43,10 +42,11 @@ public class VoiceTranscriptService {
         MultipartFile audio = files.get("audio");
         String purpose = single(parameters, "purpose");
         String requestKey = single(parameters, "requestKey").toLowerCase(Locale.ROOT);
-        if (!Set.of("SUBMISSION", "REVERSE").contains(purpose)
+        if (!Set.of("SUBMISSION", "REVERSE", "DISCUSSION", "CHAT").contains(purpose)
                 || !requestKey.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
             throw invalid("请检查录音用途和请求编号");
         }
+        long owner = access.account(account, true, "DISCUSSION".equals(purpose));
         String mime = AudioDuration.mime(audio.getContentType());
         if (audio.isEmpty()) throw invalid("音频文件为空");
         if (audio.getSize() > MAX_BYTES) throw tooLarge();

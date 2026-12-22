@@ -1,14 +1,20 @@
 package com.aiscam.antiscam.community;
 
 import com.aiscam.antiscam.auth.web.dto.Account;
+import com.aiscam.antiscam.chat.ChatAudio;
 import com.aiscam.antiscam.common.api.ApiResponse;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MultipartFile;
 
 /** Community feed, frozen detail, comments, likes and contributions. */
 @RestController
@@ -16,10 +22,12 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 public class CommunityController {
     private final CommunityService service;
     private final RankingService ranking;
+    private final ChatAudio audio;
 
-    public CommunityController(CommunityService service, RankingService ranking) {
+    public CommunityController(CommunityService service, RankingService ranking, ChatAudio audio) {
         this.service = service;
         this.ranking = ranking;
+        this.audio = audio;
     }
 
     @GetMapping("/community/cases")
@@ -58,6 +66,21 @@ public class CommunityController {
     public ApiResponse<CommunityViews.CommentView> addComment(@AuthenticationPrincipal Account account,
             @PathVariable String id, @RequestBody JsonNode body) {
         return ApiResponse.ok(service.addComment(account, id, body));
+    }
+
+    @PostMapping(path = "/cases/{id}/comments/voice", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<CommunityViews.CommentView> addVoiceComment(@AuthenticationPrincipal Account account,
+            @PathVariable String id, @RequestParam String requestKey, @RequestParam("audio") MultipartFile upload) {
+        service.checkDiscussionAccess(account, id);
+        return ApiResponse.ok(service.addVoiceComment(account, id, requestKey, audio.decode(upload)));
+    }
+
+    @GetMapping("/cases/{id}/comments/{commentId}/voice")
+    public ResponseEntity<Resource> commentVoice(@AuthenticationPrincipal Account account,
+            @PathVariable String id, @PathVariable String commentId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("audio/wav"))
+                .body(new ByteArrayResource(service.commentVoice(account, id, commentId)));
     }
 
     @PutMapping("/cases/{id}/like")

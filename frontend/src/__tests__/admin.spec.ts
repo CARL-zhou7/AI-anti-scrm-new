@@ -290,7 +290,7 @@ it('blocks an incomplete third scenario and sends a complete write without story
 })
 
 it('keeps unsaved scenario text on conflict until explicit reload', async () => {
-  const row = { id: '1', code: 'TASK_REBATE' as const, name: '原名称', description: '简介', focus: '青年', version: 0, createdAt: '2026-10-17T00:00:00.000Z', updatedAt: '2026-10-17T00:00:00.000Z' }
+  const row = { id: '1', code: 'TASK_REBATE' as const, name: '原名称', description: '简介', focus: '青年', version: 0, createdAt: '2026-10-17T00:00:00.000Z', updatedAt: '2026-10-17T00:00:00.000Z', watchEnabled: true, reverseEnabled: true }
   const list = vi.spyOn(adminApi, 'listScenarios').mockResolvedValue([row])
   const save = vi.spyOn(adminApi, 'updateScenario').mockRejectedValue(new ApiError(409, 'VERSION_CONFLICT', '冲突', [], 1))
   const wrapper = mount(AdminScenariosView, { global: { stubs: { RouterLink: true } } })
@@ -299,7 +299,9 @@ it('keeps unsaved scenario text on conflict until explicit reload', async () => 
   await wrapper.get('#scenario-name').setValue('未保存名称')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(save).toHaveBeenCalledExactlyOnceWith('1', { name: '未保存名称', description: '简介', version: 0 })
+  expect(save).toHaveBeenCalledExactlyOnceWith('1', {
+    name: '未保存名称', description: '简介', version: 0, watchEnabled: true, reverseEnabled: true,
+  })
   expect(wrapper.get<HTMLInputElement>('#scenario-name').element.value).toBe('未保存名称')
   expect(wrapper.get('[data-testid=scenario-save]').attributes('disabled')).toBeDefined()
   list.mockResolvedValue([{ ...row, name: '最新名称', version: 1 }])
@@ -307,6 +309,57 @@ it('keeps unsaved scenario text on conflict until explicit reload', async () => 
   await flushPromises()
   expect(wrapper.text()).toContain('最新名称')
   expect(save).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
+
+it('saves both scenario mode checkboxes and deletes only after confirmation', async () => {
+  const row = { id: '2', code: 'FAKE_INVESTMENT' as const, name: '投资场景', description: '简介', focus: '投资',
+    version: 0, createdAt: '', updatedAt: '', watchEnabled: true, reverseEnabled: false }
+  vi.spyOn(adminApi, 'listScenarios').mockResolvedValue([row])
+  const save = vi.spyOn(adminApi, 'updateScenario').mockResolvedValue({ ...row, version: 1, watchEnabled: false, reverseEnabled: true })
+  const remove = vi.spyOn(adminApi, 'deleteScenario').mockResolvedValue(null)
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const wrapper = mount(AdminScenariosView)
+  await flushPromises()
+  await wrapper.get('[data-testid=scenario-edit]').trigger('click')
+  await wrapper.get('[data-testid=scenario-watch-enabled]').setValue(false)
+  await wrapper.get('[data-testid=scenario-reverse-enabled]').setValue(true)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(save).toHaveBeenCalledExactlyOnceWith('2', {
+    name: row.name, description: row.description, version: 0, watchEnabled: false, reverseEnabled: true,
+  })
+  expect(wrapper.text()).toContain('双 Agent 演绎已停用')
+  expect(wrapper.text()).toContain('AI 反向演绎已启用')
+  await wrapper.get('[data-testid=scenario-delete]').trigger('click')
+  expect(remove).not.toHaveBeenCalled()
+  await wrapper.get('[data-testid=scenario-delete]').trigger('click')
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining(row.name))
+  expect(remove).toHaveBeenCalledExactlyOnceWith('2', 1)
+  expect(wrapper.find('[data-testid=admin-scenario-row]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it.each(['scammer', 'victim'] as const)('keeps profile enable and disable separate from deletion for %s', async kind => {
+  const row = { id: '2', name: '人物', age: 30, gender: '女', identity: '身份', description: '描述',
+    contextTime: '昨天', contextPlace: '房间', currentState: '查看消息', avatar: { key: 'a', url: '/a' },
+    speakingAvatar: { key: 'b', url: '/b' }, enabled: true, version: 0, createdAt: '', updatedAt: '',
+    fraudExperience: 'MEDIUM' as const, speechSkill: 'MEDIUM' as const, manipulationSkill: 'MEDIUM' as const, behaviorTraits: '行为' }
+  vi.spyOn(adminApi, 'listProfiles').mockResolvedValue({ items: [row], nextCursor: null, hasMore: false })
+  const toggle = vi.spyOn(adminApi, 'setEnabled').mockResolvedValue({ ...row, enabled: false, version: 1 })
+  const remove = vi.spyOn(adminApi, 'deleteProfile').mockResolvedValue(null)
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const wrapper = mount(AdminProfilesView, { props: { kind } })
+  await flushPromises()
+  await wrapper.get('[data-testid=profile-toggle]').trigger('click')
+  await flushPromises()
+  expect(toggle).toHaveBeenCalledExactlyOnceWith(kind, '2', false, 0)
+  expect(wrapper.get('[data-testid=profile-toggle]').text()).toBe('启用')
+  await wrapper.get('[data-testid=profile-delete]').trigger('click')
+  await flushPromises()
+  expect(remove).toHaveBeenCalledExactlyOnceWith(kind, '2', 1)
+  expect(wrapper.find('[data-testid=admin-profile-row]').exists()).toBe(false)
   wrapper.unmount()
 })
 

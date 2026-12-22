@@ -18,6 +18,12 @@ public class FraudScenario {
     private String description;
     @Version @Column(name = "row_version", nullable = false)
     private int rowVersion;
+    @Column(name = "deleted_at", columnDefinition = "datetime(3)")
+    private Instant deletedAt;
+    @Column(name = "watch_enabled", nullable = false)
+    private boolean watchEnabled = true;
+    @Column(name = "reverse_enabled", nullable = false)
+    private boolean reverseEnabled = true;
     @Column(name = "created_at", insertable = false, updatable = false, columnDefinition = "datetime(3)")
     private Instant createdAt;
     @Column(name = "updated_at", insertable = false, updatable = false, columnDefinition = "datetime(3)")
@@ -31,6 +37,14 @@ public class FraudScenario {
 
     public void rename(String name, String description) { this.name = name; this.description = description; }
     public int getRowVersion() { return rowVersion; }
+    public boolean isDeleted() { return deletedAt != null; }
+    public boolean isWatchEnabled() { return watchEnabled; }
+    public boolean isReverseEnabled() { return reverseEnabled; }
+    public void setWatchEnabled(boolean enabled) { watchEnabled = enabled; }
+    public void setReverseEnabled(boolean enabled) { reverseEnabled = enabled; }
+    public void markDeleted() {
+        deletedAt = Instant.now();
+    }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

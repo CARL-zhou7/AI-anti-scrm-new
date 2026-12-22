@@ -70,6 +70,10 @@ public class ApiException extends RuntimeException {
         return new ApiException(409, "PROFILE_UNAVAILABLE", "所选画像已不可用，请返回重新选择");
     }
 
+    public static ApiException scenarioUnavailable() {
+        return new ApiException(409, "SCENARIO_UNAVAILABLE", "所选场景已停用或删除，请返回重新选择");
+    }
+
     public static ApiException timingNotReady() {
         return new ApiException(503, "TIMING_PROTOCOL_NOT_READY", "计时校准暂不可用，请稍后重试");
     }

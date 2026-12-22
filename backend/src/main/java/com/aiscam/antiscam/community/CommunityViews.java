@@ -34,7 +34,8 @@ public final class CommunityViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CasePage(List<CaseView> items, String nextCursor) {}
 
-    public record CommentView(String commentId, String authorId, String text, Instant createdAt) {}
+    public record CommentView(String commentId, String authorId, String authorUsername, String text,
+                              Instant createdAt, Integer durationMs) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CommentPage(List<CommentView> items, String nextCursor) {}

@@ -49,7 +49,9 @@ export interface CommunityDetail extends CommunityCase {
   liked: boolean
 }
 
-export interface CommentView { commentId: string; authorId: string; text: string; createdAt: string }
+export interface CommentView {
+  commentId: string; authorId: string; authorUsername?: string; text: string; createdAt: string; durationMs?: number | null
+}
 export interface CommentPage { items: CommentView[]; nextCursor?: string | null }
 export interface LikeView { active: boolean; count: number }
 export interface ContributionView { contributionId: string; jobId: string | null; status: JobStatus }
@@ -206,6 +208,13 @@ export const communityApi = {
     http.get<CommentPage>(`/cases/${topicId}/comments${query({ cursor })}`),
   addComment: (topicId: string, text: string) =>
     http.post<CommentView>(`/cases/${topicId}/comments`, { text }),
+  addVoiceComment: (topicId: string, requestKey: string, blob: Blob) => {
+    const body = new FormData()
+    body.append('requestKey', requestKey)
+    const extension = blob.type.startsWith('audio/mp4') ? 'mp4' : blob.type.startsWith('audio/ogg') ? 'ogg' : 'webm'
+    body.append('audio', blob, 'voice.' + extension)
+    return http.postForm<CommentView>(`/cases/${topicId}/comments/voice`, body)
+  },
   setLike: (topicId: string, active: boolean) =>
     active ? http.put<LikeView>(`/cases/${topicId}/like`, {}) : http.remove<LikeView>(`/cases/${topicId}/like`),
   contribute: (topicId: string, body: ContributionBody) =>

@@ -35,12 +35,7 @@ public class ContentService {
     }
 
     public List<ScenarioView> listScenarios() {
-        var rows = scenarios.findAllByOrderByIdAsc();
-        if (rows.size() != 3 || !rows.stream().map(FraudScenario::getScenarioCode).collect(Collectors.toSet())
-                .equals(EnumSet.allOf(ScenarioCode.class))) {
-            throw ApiException.dataInconsistent("基础场景数据不完整");
-        }
-        return rows.stream().map(s -> new ScenarioView(s.getId().toString(), s.getScenarioCode(),
+        return scenarios.findByDeletedAtIsNullAndWatchEnabledTrueOrderByIdAsc().stream().map(s -> new ScenarioView(s.getId().toString(), s.getScenarioCode(),
                 s.getName(), s.getDescription(), s.getScenarioCode().focus())).toList();
     }
 
@@ -84,7 +79,11 @@ public class ContentService {
     }
 
     public void verify() {
-        listScenarios();
+        var rows = scenarios.findAllByOrderByIdAsc();
+        if (rows.size() != 3 || !rows.stream().map(FraudScenario::getScenarioCode).collect(Collectors.toSet())
+                .equals(EnumSet.allOf(ScenarioCode.class))) {
+            throw ApiException.dataInconsistent("基础场景数据不完整");
+        }
         var s = scammers.findByEnabled((byte) 1);
         var v = victims.findByEnabled((byte) 1);
         if (s.isEmpty() || v.isEmpty()) throw ApiException.dataInconsistent("双方各须至少一个可用画像");

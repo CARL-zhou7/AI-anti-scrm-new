@@ -96,8 +96,11 @@ public class PersonalActivityService {
             case REVIEW -> """
                     SELECT r.id, 'REVIEW' AS target_type, v.cast_at AS activity_at,
                         CONCAT('评议 #',r.id,' · ',IF(v.position='FOR','赞成','反对')) AS title,
-                        r.status AS session_status, cv.topic_id
+                        r.status AS session_status, cv.topic_id,
+                        CASE WHEN cc.approved_title_version_id=cc.source_version_id THEN cc.approved_title END AS case_title,
+                        cc.category AS case_category
                     FROM review_vote v JOIN review_item r ON r.id=v.review_id JOIN case_version cv ON cv.id=r.case_version_id
+                    LEFT JOIN community_case cc ON cc.topic_id=cv.topic_id AND cc.status='VISIBLE'
                     WHERE v.voter_id=:owner AND v.invalidated_at IS NULL
                     """;
             case BRANCH -> """
@@ -116,14 +119,13 @@ public class PersonalActivityService {
         };
         var query = pageQuery(owner, kind.name(), cursor, limit);
         if (kind == Kind.WATCH || kind == Kind.REVERSE) query.addValue("mode", kind.name());
-        boolean hasCaseLabel = kind == Kind.CONTRIBUTION || kind == Kind.BRANCH;
-        boolean community = hasCaseLabel || kind == Kind.REVIEW;
+        boolean community = kind == Kind.CONTRIBUTION || kind == Kind.BRANCH || kind == Kind.REVIEW;
         return page(owner, kind.name(), sql, query, limit, (rs, row) -> {
             String type = rs.getString("target_type");
             return new Activity(kind, rs.getString("id"), rs.getString("title"), time(rs, "activity_at"),
                     community || "VIDEO".equals(type) ? null : type, "WATCH".equals(type) ? 3 : 4,
                     rs.getString("session_status"), community ? rs.getString("topic_id") : null,
-                    hasCaseLabel ? rs.getString("case_title") : null, hasCaseLabel ? rs.getString("case_category") : null);
+                    community ? rs.getString("case_title") : null, community ? rs.getString("case_category") : null);
         }, item -> new Key(item.at(), item.targetId(), community ? kind.name() : item.mode() == null ? "VIDEO" : item.mode()));
     }
 

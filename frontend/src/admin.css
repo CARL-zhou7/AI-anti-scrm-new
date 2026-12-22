@@ -53,6 +53,8 @@
 .admin-badge { display:inline-block; border-radius:5px; padding:2px 9px; background:#e2edf3; color:var(--navy); font-size:12px; }
 .admin-badge.inactive { background:#eee; color:#666; }
 .admin-toggle { background:#fff; color:var(--navy); border-color:var(--border); }
+.admin-delete { color:#8b2727; }
+.admin-list-row .admin-actions { margin-top:0; }
 .admin-layout .profile-detail { border-top:1px solid var(--border); margin-top:22px; padding-top:22px; }
 .admin-layout .profile-detail small { font-size:13px; font-weight:400; color:var(--muted); }
 .admin-layout dl { display:grid; grid-template-columns:110px 1fr; gap:10px; font-size:14px; }

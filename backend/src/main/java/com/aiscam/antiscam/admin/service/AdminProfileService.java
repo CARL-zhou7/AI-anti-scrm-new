@@ -49,7 +49,8 @@ public class AdminProfileService {
     }
 
     public PageView<AdminScammerView> listScammers(PageQuery query, String account) {
-        var rows = scammers.findByIdGreaterThanOrderByIdAsc(cursors.decode(SCAMMERS, account, query.cursor()), PageRequest.of(0, query.limit() + 1));
+        var rows = scammers.findByIdGreaterThanAndDeletedAtIsNullOrderByIdAsc(
+                cursors.decode(SCAMMERS, account, query.cursor()), PageRequest.of(0, query.limit() + 1));
         boolean more = rows.size() > query.limit();
         var items = rows.stream().limit(query.limit()).map(AdminScammerView::from).toList();
         String next = more ? cursors.encode(SCAMMERS, account, rows.get(query.limit() - 1).getId()) : null;
@@ -57,7 +58,7 @@ public class AdminProfileService {
     }
 
     public AdminScammerView getScammer(String id) {
-        return AdminScammerView.from(scammers.findById(PageQuery.id(id)).orElseThrow(ApiException::notFound));
+        return AdminScammerView.from(scammers.findByIdAndDeletedAtIsNull(PageQuery.id(id)).orElseThrow(ApiException::notFound));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -100,8 +101,19 @@ public class AdminProfileService {
         return AdminScammerView.from(row);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteScammer(String id, VersionRequest request) {
+        long target = PageQuery.id(id);
+        var rows = scammers.lockAllByOrderByIdAsc();
+        var row = rows.stream().filter(p -> p.getId() == target).findFirst().orElseThrow(ApiException::notFound);
+        if (row.getRowVersion() != request.version()) throw ApiException.versionConflict(row.getRowVersion());
+        if (row.isEnabled() && rows.stream().filter(ScammerProfile::isEnabled).count() == 1) throw ApiException.lastEnabledProfile();
+        row.markDeleted();
+    }
+
     public PageView<AdminVictimView> listVictims(PageQuery query, String account) {
-        var rows = victims.findByIdGreaterThanOrderByIdAsc(cursors.decode(VICTIMS, account, query.cursor()), PageRequest.of(0, query.limit() + 1));
+        var rows = victims.findByIdGreaterThanAndDeletedAtIsNullOrderByIdAsc(
+                cursors.decode(VICTIMS, account, query.cursor()), PageRequest.of(0, query.limit() + 1));
         boolean more = rows.size() > query.limit();
         var items = rows.stream().limit(query.limit()).map(AdminVictimView::from).toList();
         String next = more ? cursors.encode(VICTIMS, account, rows.get(query.limit() - 1).getId()) : null;
@@ -109,7 +121,7 @@ public class AdminProfileService {
     }
 
     public AdminVictimView getVictim(String id) {
-        return AdminVictimView.from(victims.findById(PageQuery.id(id)).orElseThrow(ApiException::notFound));
+        return AdminVictimView.from(victims.findByIdAndDeletedAtIsNull(PageQuery.id(id)).orElseThrow(ApiException::notFound));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -151,5 +163,15 @@ public class AdminProfileService {
         row.setEnabled(enabled);
         em.flush(); em.refresh(row);
         return AdminVictimView.from(row);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteVictim(String id, VersionRequest request) {
+        long target = PageQuery.id(id);
+        var rows = victims.lockAllByOrderByIdAsc();
+        var row = rows.stream().filter(p -> p.getId() == target).findFirst().orElseThrow(ApiException::notFound);
+        if (row.getRowVersion() != request.version()) throw ApiException.versionConflict(row.getRowVersion());
+        if (row.isEnabled() && rows.stream().filter(VictimProfile::isEnabled).count() == 1) throw ApiException.lastEnabledProfile();
+        row.markDeleted();
     }
 }

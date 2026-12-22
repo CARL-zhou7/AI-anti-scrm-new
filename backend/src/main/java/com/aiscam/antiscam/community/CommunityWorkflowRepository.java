@@ -265,16 +265,21 @@ public class CommunityWorkflowRepository {
             notifyParticipants(topic, review, "BASE_CHANGED", now);
             return;
         }
+        publishRevision(review.id(), Long.parseLong(target.branchId()), parent, binding.baseRevisionId(), candidate,
+                "INITIAL".equals(binding.action()) ? "初始案例确认" : context.assessment().summary(), modes, now);
+        notifyParticipants(topic, review, "SETTLED", now);
+        notifyCaseMembers(topic, review.id(), "PUBLISHED", now);
+    }
+
+    private void publishRevision(long reviewId, long branchId, Long parent, Long base,
+                                 String text, String summary, List<String> modes, Instant now) {
         long revision = insert("""
                 INSERT INTO community_revision(branch_id,parent_revision_id,base_revision_id,review_id,text,summary,modes_json,created_at)
                 VALUES(?,?,?,?,?,?,CAST(? AS JSON),?)
-                """, Long.parseLong(target.branchId()), parent, binding.baseRevisionId(), review.id(), candidate,
-                "INITIAL".equals(binding.action()) ? "初始案例确认" : context.assessment().summary(), json(modes), now);
-        jdbc.update("UPDATE community_branch SET head_revision_id=?,status='ACTIVE' WHERE id=?", revision, target.branchId());
-        markApplication(review.id(), "APPLIED", revision);
-        jdbc.update("UPDATE community_review_context SET publication_status='PUBLISHED' WHERE review_id=?", review.id());
-        notifyParticipants(topic, review, "SETTLED", now);
-        notifyCaseMembers(topic, review.id(), "PUBLISHED", now);
+                """, branchId, parent, base, reviewId, text, summary, json(modes), now);
+        jdbc.update("UPDATE community_branch SET head_revision_id=?,status='ACTIVE' WHERE id=?", revision, branchId);
+        markApplication(reviewId, "APPLIED", revision);
+        jdbc.update("UPDATE community_review_context SET publication_status='PUBLISHED' WHERE review_id=?", reviewId);
     }
 
     private void markApplication(long review, String status, Long revision) {
@@ -405,10 +410,17 @@ public class CommunityWorkflowRepository {
         if (context.candidateText() == null || !"FACT".equals(review.kind())) return;
         Long topicId = jdbc.queryForObject("SELECT topic_id FROM case_version WHERE id=?", Long.class, review.caseVersionId());
         jdbc.queryForList("SELECT id FROM case_topic WHERE id=? FOR UPDATE", topicId);
-        if (jdbc.queryForList("SELECT id FROM community_case WHERE source_version_id=? AND status='VISIBLE' FOR UPDATE",
-                review.caseVersionId()).isEmpty()) return;
+        var admitted = jdbc.queryForList("SELECT redacted_text FROM community_case WHERE source_version_id=? AND status='VISIBLE' FOR UPDATE",
+                String.class, review.caseVersionId());
+        if (admitted.isEmpty()) return;
         var current = publication(review.caseVersionId());
-        if (!Objects.equals(context.assessment().baseReviewId(), current == null ? null : Long.toString(current.reviewId()))) {
+        var main = main(topicId);
+        Long headId = main == null || main.headRevisionId() == null ? null : Long.valueOf(main.headRevisionId());
+        boolean branchAcceptsLegacy = main != null && (headId == null && "DRAFT".equals(main.status())
+                || "ACTIVE".equals(main.status()) && headId != null && current != null
+                    && Long.toString(current.reviewId()).equals(revision(headId).reviewId()));
+        if (!branchAcceptsLegacy
+                || !Objects.equals(context.assessment().baseReviewId(), current == null ? null : Long.toString(current.reviewId()))) {
             jdbc.update("UPDATE community_review_context SET publication_status='BLOCKED' WHERE review_id=?", review.id());
             notifyMembers(topicId, review.id(), "BASE_CHANGED", now);
             return;
@@ -417,7 +429,10 @@ public class CommunityWorkflowRepository {
                 INSERT INTO community_case_publication(case_version_id,review_id,published_at)
                 VALUES(?,?,?) ON DUPLICATE KEY UPDATE review_id=VALUES(review_id),published_at=VALUES(published_at)
                 """, review.caseVersionId(), review.id(), now);
-        jdbc.update("UPDATE community_review_context SET publication_status='PUBLISHED' WHERE review_id=?", review.id());
+        long branchId = Long.parseLong(main.branchId());
+        bind(review.id(), "AMEND", branchId, headId, null, current == null ? admitted.getFirst() : current.text());
+        publishRevision(review.id(), branchId, headId, headId, context.candidateText(),
+                context.assessment().summary(), List.of(), now);
         notifyMembers(topicId, review.id(), "PUBLISHED", now);
     }
 

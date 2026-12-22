@@ -18,13 +18,13 @@ public interface VictimProfileRepository extends Repository<VictimProfile, Long>
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select p from VictimProfile p where p.id = :id")
     Optional<VictimProfile> shareLockById(@Param("id") long id);
-    Optional<VictimProfile> findById(long id);
+    Optional<VictimProfile> findByIdAndDeletedAtIsNull(long id);
     VictimProfile save(VictimProfile profile);
-    List<VictimProfile> findByIdGreaterThanOrderByIdAsc(long id, Pageable page);
+    List<VictimProfile> findByIdGreaterThanAndDeletedAtIsNullOrderByIdAsc(long id, Pageable page);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select p from VictimProfile p where p.id = :id")
+    @Query("select p from VictimProfile p where p.id = :id and p.deletedAt is null")
     Optional<VictimProfile> lockById(@Param("id") long id);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select p from VictimProfile p order by p.id asc")
+    @Query("select p from VictimProfile p where p.deletedAt is null order by p.id asc")
     List<VictimProfile> lockAllByOrderByIdAsc();
 }

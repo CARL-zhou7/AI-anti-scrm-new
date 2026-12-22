@@ -25,6 +25,8 @@ public final class ReverseEducation {
     private static final Pattern PRIVATE_DATA = Pattern.compile(
             "(?iu)@|https?|www\\.|(?:[a-z0-9-]+\\.)+[a-z]{2,}|(?:\\p{Nd}[\\p{Z}\\p{P}]*){7}"
             + "|(?:微信号|手机号|电话号码|银行卡号|验证码|身份证号)\\h*[:：]|[\\p{Cc}\\p{Cf}]");
+    private static final Pattern EXERCISE_HOST = Pattern.compile(
+            "(?i)(?<![a-z0-9._/@:-])[a-z0-9][a-z0-9-]{0,31}\\.example(?![a-z0-9._/@:%?&#-])");
 
     private ReverseEducation() {}
 
@@ -64,6 +66,26 @@ public final class ReverseEducation {
         if (line.isEmpty() || line.codePointCount(0, line.length()) > 120 || !safeText(line))
             throw new ApiException(422, "INVALID_REVERSE_TEXT", "请输入 1–120 字的虚构台词，避免使用真实资料、联系方式或链接。");
         return line;
+    }
+
+    public static String actionText(ReverseAction action, String description) {
+        if (action == null || !action.editable()) {
+            if (description != null) {
+                throw new ApiException(422, "INVALID_REVERSE_ACTION", "请选择可编辑的演练动作再填写说明。");
+            }
+            return action == null ? null : action.displayText();
+        }
+
+        String details = description == null ? "" : description.replaceAll("\\R", " ").strip();
+        if (details.isEmpty() && action == ReverseAction.SHARE_SAMPLE) return action.displayText();
+        String normalized = Normalizer.normalize(details, Normalizer.Form.NFKC);
+        String checked = action == ReverseAction.SHARE_PLATFORM
+                ? EXERCISE_HOST.matcher(normalized).replaceAll("演练站点") : normalized;
+        if (details.isBlank() || normalized.codePointCount(0, normalized.length()) > 240 || !safeText(checked)) {
+            throw new ApiException(422, "INVALID_REVERSE_ACTION",
+                    "请填写 1–240 字的虚构动作说明。平台动作仅可使用 .example 演练地址，勿填写联系方式。");
+        }
+        return action.displayText() + "：" + details;
     }
 
     static ReverseDemo demo(List<SimulationMessage> actions) {

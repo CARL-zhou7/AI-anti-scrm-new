@@ -12,6 +12,8 @@ import ChatAnalysisPanel from '../components/ChatAnalysisPanel.vue'
 import ChatNotices from '../components/ChatNotices.vue'
 import ChatTranscript from '../components/ChatTranscript.vue'
 import ChatCallRecording from '../components/ChatCallRecording.vue'
+import VoiceRecorder from '../components/VoiceRecorder.vue'
+import { useVoiceInsert } from '../composables/useVoiceInsert'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -44,13 +46,16 @@ const username = ref('')
 const match = ref<Match | null>()
 const queryPerformed = ref(false)
 const draft = ref('')
+const dictating = ref(false)
+const sendingVoice = ref(false)
 const menu = ref<string>()
 const error = ref('')
 const busy = ref(false)
 const loading = ref(true)
 const historyLoading = ref(false)
 const messageList = ref<HTMLElement>()
-const draftBox = ref<HTMLTextAreaElement>()
+const draftBox = ref<HTMLTextAreaElement | null>(null)
+const { insertAtCursor } = useVoiceInsert(draft, draftBox)
 const player = ref<HTMLAudioElement>()
 const activeVoice = ref<string>()
 const playing = ref<string>()
@@ -377,11 +382,16 @@ function removeFriend(friend: Friend) {
 }
 
 function submit() {
-  if (!dialog.value?.active || connection.status !== 'ready' || !draft.value.trim()
+  if (!dialog.value?.active || dictating.value || connection.status !== 'ready' || !draft.value.trim()
       || [...draft.value].length > 2000) return
   connection.enqueue(dialog.value.dialogId, draft.value)
   draft.value = ''
   draftBox.value?.focus()
+}
+
+function insertDictation(text: string) {
+  const remaining = 2000 - [...draft.value].length
+  if (remaining > 0) insertAtCursor([...text].slice(0, remaining).join(''))
 }
 
 function keySend(event: KeyboardEvent) {
@@ -749,8 +759,16 @@ onBeforeUnmount(() => {
                 <textarea ref="draftBox" v-model="draft" rows="2" aria-label="输入消息" placeholder="输入消息" @keydown="keySend"></textarea>
               </div>
               <div class="chat-compose-actions">
-                <ChatVoiceButton v-if="!usingCallMicrophone" :key="dialog.dialogId" :dialog-id="dialog.dialogId" @sent="syncMessages" />
-                <button class="button chat-send-button" :disabled="connection.status !== 'ready' || !draft.trim() || [...draft].length > 2000">发送</button>
+                <ChatVoiceButton v-if="!usingCallMicrophone" :key="dialog.dialogId"
+                  :send="chatApi.sendVoice.bind(null, dialog.dialogId)" :disabled="dictating"
+                  @activity="sendingVoice = $event" @sent="syncMessages" />
+                <div class="chat-send-actions">
+                  <VoiceRecorder v-if="!usingCallMicrophone" :key="dialog.dialogId" compact purpose="CHAT"
+                    label="语音输入" :max-seconds="60" :show-result="false" :disabled="sendingVoice"
+                    @activity="dictating = $event" @transcribed="insertDictation" />
+                  <button class="button chat-send-button"
+                    :disabled="dictating || connection.status !== 'ready' || !draft.trim() || [...draft].length > 2000">发送</button>
+                </div>
               </div>
             </div>
           </form>
@@ -819,12 +837,13 @@ form.chat-compose { flex:none; padding:6px 16px 14px; border-top:0; background:t
 .chat-compose-box { display:flex; flex-direction:column; gap:10px; padding:12px 14px 10px; border:1px solid #c2d2de; border-radius:14px; background:#fff; }
 .chat-compose-box:focus-within { border-color:#728da7; box-shadow:0 0 0 2px #dceaf4; }
 .chat-compose-field { min-width:0; }
-.chat-compose-actions { display:flex; align-items:flex-start; gap:8px; }
+.chat-compose-actions { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; }
+.chat-send-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:flex-start; gap:inherit; min-width:0; margin-left:auto; }
 .chat-compose textarea { display:block; height:clamp(88px,12dvh,120px); resize:none; border:0; border-radius:0; background:transparent; padding:0; line-height:1.55; }
 .chat-compose textarea:focus-visible { outline:none; }
 .chat-compose-actions :deep(.hold-voice:not(.recording)) { background:#f2f6f9; border-color:#d4e0e8; color:var(--ink); }
 .chat-compose-actions :deep(.hold-voice:not(.recording):hover) { background:#e6eef4; }
-.chat-send-button { flex:none; margin-left:auto; width:var(--chat-action-w); min-width:var(--chat-action-w); height:36px; min-height:36px; padding:2px 6px; font-size:var(--chat-action-font); line-height:1.15; border-radius:8px; background:var(--navy); color:#fff; }
+.chat-send-button { flex:none; width:var(--chat-action-w); min-width:var(--chat-action-w); height:36px; min-height:36px; padding:2px 6px; font-size:var(--chat-action-font); line-height:1.15; border-radius:8px; background:var(--navy); color:#fff; }
 .chat-send-button:enabled:hover { background:#263f5b; }
 .chat-send-button:disabled { background:#e7eef3; color:#506479; opacity:1; }
 .chat-consent { max-width:690px; padding:18px 22px; border:1px solid var(--border); background:var(--surface); }

@@ -12,7 +12,10 @@ import { useAuthStore } from '../stores/auth'
 import { communityExperienceApi } from '../api/communityExperience'
 import { membershipApi } from '../api/membership'
 import { csrf } from '../api/csrf'
+import { http } from '../api/http'
 import AppNav from '../components/AppNav.vue'
+import ChatVoiceButton from '../components/ChatVoiceButton.vue'
+import VoiceRecorder from '../components/VoiceRecorder.vue'
 import appRouter from '../router'
 import CommunityView from '../views/CommunityView.vue'
 import CommunityDetailView from '../views/CommunityDetailView.vue'
@@ -349,8 +352,8 @@ it('posts newest-first comments, loads older pages, and forwards only the author
   vi.spyOn(communityApi, 'get').mockResolvedValue(sampleDetail)
   const comments = vi.spyOn(communityApi, 'comments')
     .mockResolvedValueOnce({ items: [
-      { commentId: '6', authorId: '8', text: '他人最新评论', createdAt: '2026-01-02T00:00:00Z' },
-      { commentId: '5', authorId: '7', text: '本人同案评论', createdAt: '2026-01-01T00:00:00Z' },
+      { commentId: '6', authorId: '8', authorUsername: '志愿者阿青', text: '他人最新评论', createdAt: '2026-01-02T00:00:00Z' },
+      { commentId: '5', authorId: '7', authorUsername: '志愿者小方', text: '本人同案评论', createdAt: '2026-01-01T00:00:00Z' },
     ], nextCursor: 'older-1' })
     .mockResolvedValueOnce({ items: [
       { commentId: '4', authorId: '9', text: '更早的评论', createdAt: '2025-12-31T00:00:00Z' },
@@ -362,7 +365,7 @@ it('posts newest-first comments, loads older pages, and forwards only the author
   const contribute = vi.spyOn(communityApi, 'contribute').mockResolvedValue({
     contributionId: '11', jobId: '3', status: 'QUEUED' })
   const router = await at('/community/cases/42')
-  const view = mount(CommunityDetailView, { global: { plugins: [signedIn(), router] } })
+  const view = mount(CommunityDetailView, { global: { plugins: [signedIn(), router], stubs: { teleport: true } } })
   await flushPromises()
 
   await view.get('[data-testid="community-tab-discussion"]').trigger('click')
@@ -372,8 +375,11 @@ it('posts newest-first comments, loads older pages, and forwards only the author
   // group-chat convention: the stream keeps the oldest message on top and the newest at the bottom
   expect(view.findAll('[data-testid="community-comment"]')[0].text()).toContain('本人同案评论')
   expect(view.findAll('[data-testid="community-comment"]')[1].text()).toContain('他人最新评论')
-  // only the current author's own comment can be forwarded
-  expect(view.findAll('[data-testid="community-forward"]')).toHaveLength(1)
+  expect(view.findAll('.chat-meta span').map(item => item.text())).toEqual(['我', '志愿者阿青'])
+  const other = view.findAll('[data-testid="community-comment-bubble"]')[1]
+  await other.get('p').trigger('click')
+  await other.trigger('contextmenu')
+  expect(view.find('[data-testid="community-forward"]').exists()).toBe(false)
   await view.get('[data-testid="community-comment-input"]').setValue('刚刚发表的讨论')
   await view.get('[data-testid="community-comment-submit"]').trigger('click')
   await flushPromises()
@@ -390,7 +396,14 @@ it('posts newest-first comments, loads older pages, and forwards only the author
 
   await view.get('[data-testid="community-tab-discussion"]').trigger('click')
   // the newest own comment sits at the bottom of the group-chat stream
-  await view.findAll('[data-testid="community-forward"]').at(-1)!.trigger('click')
+  const own = view.findAll('[data-testid="community-comment-bubble"]').at(-1)!
+  await own.trigger('click')
+  expect(view.find('[data-testid="community-forward"]').exists()).toBe(false)
+  await own.trigger('contextmenu', { clientX: 120, clientY: 80 })
+  await view.get('[data-testid="community-forward"]').trigger('keydown', { key: 'Escape' })
+  expect(view.find('[data-testid="community-forward"]').exists()).toBe(false)
+  await own.trigger('contextmenu')
+  await view.get('[data-testid="community-forward"]').trigger('click')
   await flushPromises()
   expect(view.get('[data-testid="community-panel-contribute"]').attributes('style')).not.toContain('display: none')
   const hint = view.get('[data-testid="community-contribution-hint"]').text()
@@ -404,6 +417,43 @@ it('posts newest-first comments, loads older pages, and forwards only the author
     requestKey: '00000000-0000-4000-8000-000000000002',
   })
   expect(view.get('[data-testid="community-contribution-status"]').text()).toContain('QUEUED')
+})
+
+it('posts a playable discussion recording and inserts dictation into the editable draft', async () => {
+  const view = await mountDetail()
+  const postForm = vi.spyOn(http, 'postForm').mockResolvedValue({
+    commentId: '8', authorId: '7', authorUsername: 'synthetic-7', text: '', durationMs: 1750, createdAt: '2026-01-01T00:00:00Z',
+  })
+  const postText = vi.spyOn(communityApi, 'addComment')
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  await view.get('[data-testid="community-tab-discussion"]').trigger('click')
+  const input = view.get<HTMLTextAreaElement>('[data-testid="community-comment-input"]')
+  await input.setValue('前文后文')
+  input.element.setSelectionRange(2, 2)
+  const recorder = view.getComponent(VoiceRecorder)
+  expect(recorder.props('purpose')).toBe('DISCUSSION')
+  const actions = view.get('.chat-send-actions')
+  expect(actions.get('button[aria-label="语音输入"]').find('svg').exists()).toBe(true)
+  expect(actions.get('[data-testid="community-comment-submit"]').text()).toBe('发送')
+  recorder.vm.$emit('transcribed', '转写')
+  await flushPromises()
+  expect(input.element.value).toBe('前文转写后文')
+  expect(postText).not.toHaveBeenCalled()
+
+  await view.getComponent(ChatVoiceButton).props('send')('audio-key', new Blob(['audio'], { type: 'audio/ogg' }))
+  const [path, form] = postForm.mock.calls[0]
+  expect(path).toBe('/cases/42/comments/voice')
+  expect(form.get('requestKey')).toBe('audio-key')
+  expect(form.get('audio')).toBeInstanceOf(File)
+  expect(input.element.value).toBe('前文转写后文')
+  const bubble = view.get('[aria-label="播放语音，2 秒"]')
+  await bubble.trigger('click')
+  expect(play).toHaveBeenCalledTimes(1)
+  expect(view.get('audio').attributes('src')).toContain('/cases/42/comments/8/voice')
+  await bubble.trigger('click')
+  expect(pause).toHaveBeenCalledTimes(1)
+  view.unmount()
 })
 
 it('renders word-level diffs without the frozen hash and withdraws a vote by clicking the same position again', async () => {
@@ -579,6 +629,15 @@ it.each([
   expect(view.findAll('[data-testid="community-item"]')).toHaveLength(cases.length)
   expect(list).toHaveBeenCalledExactlyOnceWith(undefined, undefined, undefined, 'ALL')
   expect(ranking).toHaveBeenCalledExactlyOnceWith({ category: undefined })
+  await filters[1].trigger('click')
+  await flushPromises()
+  expect(ranking).toHaveBeenCalledTimes(2)
+  const empty = view.get('[data-testid="community-ranking-empty"]')
+  expect(empty.text()).toContain('案例通过首次评议后才有资格上榜')
+  await empty.get('button').trigger('click')
+  await flushPromises()
+  expect(filters[0].attributes('aria-pressed')).toBe('true')
+  expect(view.findAll('[data-testid="community-item"]')).toHaveLength(cases.length)
 })
 
 it('discovers types across pages, saves up to 15 shortcuts, and keeps other types selectable', async () => {

@@ -10,12 +10,12 @@ for (const [path, method] of [
   ['/auth/logout', 'post'], ['/auth/me', 'get'], ['/home', 'get'], ['/news', 'get'],
   ['/scenarios', 'get'], ['/scammer-profiles', 'get'], ['/scammer-profiles/{id}', 'get'],
   ['/victim-profiles', 'get'], ['/victim-profiles/{id}', 'get'], ['/avatars/{key}', 'get'],
-  ['/admin/scenarios', 'get'], ['/admin/scenarios/{id}', 'put'],
+  ['/admin/scenarios', 'get'], ['/admin/scenarios/{id}', 'put'], ['/admin/scenarios/{id}', 'delete'],
   ['/admin/scammer-profiles', 'get'], ['/admin/scammer-profiles', 'post'],
-  ['/admin/scammer-profiles/{id}', 'get'], ['/admin/scammer-profiles/{id}', 'put'],
+  ['/admin/scammer-profiles/{id}', 'get'], ['/admin/scammer-profiles/{id}', 'put'], ['/admin/scammer-profiles/{id}', 'delete'],
   ['/admin/scammer-profiles/{id}/disable', 'post'], ['/admin/scammer-profiles/{id}/enable', 'post'],
   ['/admin/victim-profiles', 'get'], ['/admin/victim-profiles', 'post'],
-  ['/admin/victim-profiles/{id}', 'get'], ['/admin/victim-profiles/{id}', 'put'],
+  ['/admin/victim-profiles/{id}', 'get'], ['/admin/victim-profiles/{id}', 'put'], ['/admin/victim-profiles/{id}', 'delete'],
   ['/admin/victim-profiles/{id}/disable', 'post'], ['/admin/victim-profiles/{id}/enable', 'post'],
   ['/admin/avatars', 'post'], ['/admin/avatars/{key}', 'get'],
   ['/timing/samples', 'get'], ['/simulations', 'post'], ['/simulations/{id}', 'get'], ['/simulations/{id}/events', 'get'],
@@ -51,9 +51,12 @@ assert.deepEqual(new Set(s.OutcomeCode.enum), new Set(['SCAMMER_WIN', 'VICTIM_WI
 assert.deepEqual(new Set(s.InterruptionCode.enum), new Set(['USER_EXIT', 'DIALOGUE_FAILED', 'ANALYSIS_FAILED', 'TTS_FAILED', 'MEDIA_FAILED', 'PERSISTENCE_FAILED', 'TIME_LIMIT', 'FUNDS_EXHAUSTED', 'CHARACTER_EXIT', 'CONNECTION_LOST', 'SERVICE_RESTARTED']))
 const events = document.paths['/simulations/{id}/events'].get['x-event-schemas']
 assert.equal(Object.keys(events ?? {}).length, 12)
-for (const p of ['/admin/scammer-profiles/{id}', '/admin/victim-profiles/{id}']) assert.ok(!document.paths[p]?.delete, `DELETE ${p} must be removed (D-1)`)
+for (const p of ['/admin/scenarios/{id}', '/admin/scammer-profiles/{id}', '/admin/victim-profiles/{id}']) {
+  assert.deepEqual(document.paths[p].delete['x-access-roles'], ['ADMIN'])
+  assert.equal(document.paths[p].delete['x-csrf-required'], true)
+}
 const operations = Object.values(document.paths).reduce((n, item) => n + ['get', 'post', 'put', 'delete'].filter(m => item[m]).length, 0)
-assert.equal(operations, 56)
+assert.equal(operations, 59)
 for (const f of ['goalAchieved', 'stoppedAfterFraud', 'actualLossYuan']) assert.ok(f in s.Outcome.properties, `Outcome.${f}`)
 for (const f of ['scenarioCode', 'needs', 'relevantExperience', 'judgmentBasis', 'verificationHabits', 'actionBoundaries', 'stopConditions', 'recentEvents', 'consultationsTransactions', 'sharedExperiences', 'contactBackground', 'initialTrustMode']) assert.ok(s.VictimScenarioProfile.required.includes(f), `VictimScenarioProfile.${f}`)
 for (const f of ['fundsRecorded', 'initialAvailableYuan', 'availableBalanceYuan', 'totalPaidYuan', 'totalRefundedYuan', 'actualLossYuan', 'additionalPaymentCount', 'reserveReleasedYuan', 'flows']) assert.ok(s.Funds.required.includes(f), `Funds.${f}`)
@@ -121,7 +124,7 @@ for (const field of ['scenarioCode', 'title', 'ruleText', 'sourceInterventionIds
 assert.deepEqual(new Set(s.SceneRule.properties.status.enum), new Set(['ENABLED', 'DISABLED']))
 for (const field of ['ruleId', 'version', 'sourceCount']) assert.ok(s.SceneRule.required.includes(field), `SceneRule.${field}`)
 assert.ok(s.SceneRulePage.required.includes('items'))
-console.log('OpenAPI valid; 56 operations (V1.4), 12 SSE event types, report v1/v2/v3/v4, 15-round verdict, narration shorts, admin intervention gate, knowledge base rules and snapshots, trust policy and public profile isolation checked.')
+console.log(`OpenAPI valid; ${operations} operations (V1.4), 12 SSE event types, report v1/v2/v3/v4, 15-round verdict, narration shorts, admin intervention gate, knowledge base rules and snapshots, trust policy and public profile isolation checked.`)
 
 assert.deepEqual(s.SceneRuleWrite.properties.targetRole.enum, ['SCAMMER', 'VICTIM'])
 assert.equal(s.SceneRuleWrite.properties.sourceInterventionIds.minItems, 0)

@@ -21,6 +21,7 @@ public class CommunityExperienceService {
                 JSON_LENGTH(r.modes_json)=0 AS fact_only,
                 JSON_CONTAINS(r.modes_json, '"WATCH"') AS watch_mode,
                 JSON_CONTAINS(r.modes_json, '"REVERSE"') AS reverse_mode,
+                s.watch_enabled, s.reverse_enabled,
                 COALESCE(IF(c.approved_title_version_id=c.source_version_id,c.approved_title,NULL),c.category) AS title,
                 b.parent_revision_id IS NOT NULL AS forked, b.name AS branch_name,
                 c.category IN ('TASK_REBATE','刷单返利诈骗','FAKE_INVESTMENT','虚假投资理财诈骗',
@@ -31,7 +32,7 @@ public class CommunityExperienceService {
                 WHEN c.category IN ('TASK_REBATE','刷单返利诈骗') THEN 'TASK_REBATE'
                 WHEN c.category IN ('FAKE_INVESTMENT','虚假投资理财诈骗') THEN 'FAKE_INVESTMENT'
                 ELSE 'IMPERSONATION_LOAN' END
-            WHERE b.status='ACTIVE' AND c.status='VISIBLE'
+            WHERE b.status='ACTIVE' AND c.status='VISIBLE' AND s.deleted_at IS NULL
                 AND EXISTS (SELECT 1 FROM community_review_binding w
                     WHERE w.result_revision_id=r.id AND w.application_status='APPLIED')
             """;
@@ -89,8 +90,9 @@ public class CommunityExperienceService {
         if (!content.safe()) return null;
         boolean factOnly = rs.getBoolean("fact_only");
         var modes = new ArrayList<SimulationMode>(2);
-        if (rs.getBoolean("compatible") && (factOnly || rs.getBoolean("watch_mode"))) modes.add(SimulationMode.WATCH);
-        if (factOnly || rs.getBoolean("reverse_mode")) modes.add(SimulationMode.REVERSE);
+        if (rs.getBoolean("watch_enabled") && rs.getBoolean("compatible")
+                && (factOnly || rs.getBoolean("watch_mode"))) modes.add(SimulationMode.WATCH);
+        if (rs.getBoolean("reverse_enabled") && (factOnly || rs.getBoolean("reverse_mode"))) modes.add(SimulationMode.REVERSE);
         if (modes.isEmpty()) return null;
         String caseTitle = rs.getString("title");
         if (caseTitle.equals(rs.getString("category"))) {

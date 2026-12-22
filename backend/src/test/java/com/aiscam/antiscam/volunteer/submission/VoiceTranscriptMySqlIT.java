@@ -185,6 +185,37 @@ class VoiceTranscriptMySqlIT {
     }
 
     @Test
+    void discussionDictationProducesAnOwnerOnlyDraft() {
+        byte[] audio = wav(1000);
+        var outsider = new Account("10", "sampleC", UserRole.USER);
+        assertError(403, "FORBIDDEN",
+                () -> transcripts.upload(outsider, request("DISCUSSION", UUID.randomUUID().toString(), audio)));
+
+        var draft = transcripts.upload(OWNER, request("DISCUSSION", UUID.randomUUID().toString(), audio));
+        assertEquals("PENDING", draft.status());
+        assertEquals("DISCUSSION", jdbc.queryForObject("SELECT purpose FROM voice_transcript WHERE id=?",
+                String.class, id(draft)));
+        executor.runOnce();
+        var ready = transcripts.get(OWNER, draft.transcriptId());
+        assertEquals("READY", ready.status());
+        assertEquals(client.text, ready.text());
+        assertError(404, "NOT_FOUND", () -> transcripts.get(OTHER, draft.transcriptId()));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM community_comment WHERE author_id=7", Long.class));
+    }
+
+    @Test
+    void chatDictationIsAvailableWithoutVolunteerMembershipAndStaysPrivate() {
+        var user = new Account("10", "sampleC", UserRole.USER);
+        var draft = transcripts.upload(user, request("CHAT", UUID.randomUUID().toString(), wav(1000)));
+        assertEquals("CHAT", jdbc.queryForObject("SELECT purpose FROM voice_transcript WHERE id=?",
+                String.class, id(draft)));
+        executor.runOnce();
+        assertEquals(client.text, transcripts.get(user, draft.transcriptId()).text());
+        assertError(404, "NOT_FOUND", () -> transcripts.get(OTHER, draft.transcriptId()));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM im_message WHERE author_id=10", Long.class));
+    }
+
+    @Test
     void onlyTheOwnerCanReadAndExpiryIsTerminal() {
         var draft = transcripts.upload(OWNER, request("SUBMISSION", UUID.randomUUID().toString(), wav(1000)));
         var id = id(draft);

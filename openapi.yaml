@@ -1064,9 +1064,9 @@ paths:
     get:
       tags:
       - 配置
-      summary: 固定三场景
+      summary: 查询可用场景
       operationId: listScenarios
-      description: '固定三项，不分页；类型与目标不可由文案编辑改变。内容侧重不限制角色组合。
+      description: '返回启用了双 Agent 演绎的场景，无需分页。内容侧重不限制角色组合。
 
 
         需求依据：PRD§8.3、PC-P01；数据库§5.2'
@@ -2327,7 +2327,7 @@ paths:
                 type: string
               description: no-store
         '409':
-          description: ACTIVE_SIMULATION_EXISTS / IDEMPOTENCY_CONFLICT / PROFILE_UNAVAILABLE
+          description: ACTIVE_SIMULATION_EXISTS / IDEMPOTENCY_CONFLICT / PROFILE_UNAVAILABLE / SCENARIO_UNAVAILABLE
           content:
             application/json:
               schema:
@@ -5867,9 +5867,9 @@ paths:
     get:
       tags:
       - 管理
-      summary: 后台固定三场景
+      summary: 管理员查询场景
       operationId: adminListScenarios
-      description: '固定三项完整管理字段，包含version；不提供新增、删除或停用场景。
+      description: '返回未删除的场景，包含当前版本号。
 
 
         需求依据：PRD§8.8、BR-P09；数据库§5.2'
@@ -5898,6 +5898,8 @@ paths:
                   description: 以完成任务获得返利为由诱导垫付和追加投入。
                   focus: 青年群体
                   version: 0
+                  watchEnabled: true
+                  reverseEnabled: true
                   createdAt: '2026-10-15T02:00:00.000Z'
                   updatedAt: '2026-10-15T02:00:00.000Z'
                 - id: '2'
@@ -5906,6 +5908,8 @@ paths:
                   description: 以投资收益诱导投入资金并支付额外费用。
                   focus: 中年群体
                   version: 0
+                  watchEnabled: true
+                  reverseEnabled: true
                   createdAt: '2026-10-15T02:00:00.000Z'
                   updatedAt: '2026-10-15T02:00:00.000Z'
                 - id: '3'
@@ -5914,6 +5918,8 @@ paths:
                   description: 冒充亲友紧急借款并阻碍独立核实。
                   focus: 老年群体
                   version: 0
+                  watchEnabled: true
+                  reverseEnabled: true
                   createdAt: '2026-10-15T02:00:00.000Z'
                   updatedAt: '2026-10-15T02:00:00.000Z'
                 requestId: 4aca43db-cd49-4b77-9abc-7e3490b55185
@@ -6024,12 +6030,53 @@ paths:
                 type: string
               description: no-store
   /admin/scenarios/{id}:
+    delete:
+      tags:
+      - 管理
+      summary: 删除场景
+      operationId: adminDeleteScenario
+      description: 从管理列表和新演练选项移除场景，保留历史演练。
+      security:
+      - SessionCookie: []
+        CsrfHeader: []
+      x-access-roles:
+      - ADMIN
+      x-csrf-required: true
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionRequest'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminContentDeleteResponse'
+        '400':
+          description: 请求参数无效
+        '401':
+          description: 未登录
+        '403':
+          description: 缺少管理员权限或 CSRF 校验失败
+        '404':
+          description: 条目不存在或已删除
+        '409':
+          description: VERSION_CONFLICT
     put:
       tags:
       - 管理
       summary: 编辑场景文案
       operationId: adminUpdateScenario
-      description: '仅修改name/description；version为读取时条件，成功递增。禁止改code、focus、关键目标。旧版本409，不能覆盖他人修改；历史快照不变。相同内容携带过期版本仍409，客户端重新读取核对。
+      description: '更新场景文案和演绎模式开关。版本匹配时更新并递增版本号。模式开关省略时保留当前设置。历史快照继续使用演绎开始时的数据。
 
 
         需求依据：PRD§8.8、BR-P09～10；数据库§5.2'
@@ -6059,6 +6106,8 @@ paths:
                   description: 识别垫付与追加投入陷阱。
                   focus: 青年群体
                   version: 1
+                  watchEnabled: true
+                  reverseEnabled: true
                   createdAt: '2026-10-15T02:00:00.000Z'
                   updatedAt: '2026-10-15T02:00:10.000Z'
                 requestId: 4aca43db-cd49-4b77-9abc-7e3490b55185
@@ -6653,6 +6702,47 @@ paths:
               speakingAvatarKey: avatar_example_02
       x-csrf-required: true
   /admin/scammer-profiles/{id}:
+    delete:
+      tags:
+      - 管理
+      summary: 删除骗子画像
+      operationId: adminDeleteScammerProfile
+      description: 从管理列表和新演练选项移除骗子画像，保留历史演练。
+      security:
+      - SessionCookie: []
+        CsrfHeader: []
+      x-access-roles:
+      - ADMIN
+      x-csrf-required: true
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionRequest'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminContentDeleteResponse'
+        '400':
+          description: 请求参数无效
+        '401':
+          description: 未登录
+        '403':
+          description: 缺少管理员权限或 CSRF 校验失败
+        '404':
+          description: 条目不存在或已删除
+        '409':
+          description: VERSION_CONFLICT / LAST_ENABLED_PROFILE
     get:
       tags:
       - 管理
@@ -7977,6 +8067,47 @@ paths:
               $ref: '#/components/schemas/VictimWrite'
       x-csrf-required: true
   /admin/victim-profiles/{id}:
+    delete:
+      tags:
+      - 管理
+      summary: 删除受害者画像
+      operationId: adminDeleteVictimProfile
+      description: 从管理列表和新演练选项移除受害者画像，保留历史演练。
+      security:
+      - SessionCookie: []
+        CsrfHeader: []
+      x-access-roles:
+      - ADMIN
+      x-csrf-required: true
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionRequest'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminContentDeleteResponse'
+        '400':
+          description: 请求参数无效
+        '401':
+          description: 未登录
+        '403':
+          description: 缺少管理员权限或 CSRF 校验失败
+        '404':
+          description: 条目不存在或已删除
+        '409':
+          description: VERSION_CONFLICT / LAST_ENABLED_PROFILE
     get:
       tags:
       - 管理
@@ -10346,6 +10477,7 @@ components:
           - ACTIVE_SIMULATION_EXISTS
           - IDEMPOTENCY_CONFLICT
           - PROFILE_UNAVAILABLE
+          - SCENARIO_UNAVAILABLE
           - STAGE_CONFLICT
           - PRESENTATION_CONFLICT
           - REPORT_NOT_APPLICABLE
@@ -10646,8 +10778,7 @@ components:
       type: array
       items:
         $ref: '#/components/schemas/Scenario'
-      description: 固定三项，按场景ID升序
-      minItems: 3
+      description: 已启用双 Agent 演绎且未删除的场景，按场景ID升序
       maxItems: 3
       examples:
       - - id: '1'
@@ -10684,6 +10815,12 @@ components:
         updatedAt: &id025
           $ref: '#/components/schemas/UtcMillis'
           description: 最后修改时间
+        watchEnabled:
+          type: boolean
+          description: 是否启用双 Agent 演绎
+        reverseEnabled:
+          type: boolean
+          description: 是否启用 AI 反向演绎
       required:
       - id
       - code
@@ -10693,6 +10830,8 @@ components:
       - version
       - createdAt
       - updatedAt
+      - watchEnabled
+      - reverseEnabled
       additionalProperties: false
       examples:
       - id: '1'
@@ -10701,14 +10840,15 @@ components:
         description: 以完成任务获得返利为由诱导垫付和追加投入。
         focus: 青年群体
         version: 0
+        watchEnabled: true
+        reverseEnabled: true
         createdAt: '2026-10-15T02:00:00.000Z'
         updatedAt: '2026-10-15T02:00:00.000Z'
     AdminScenarioList:
       type: array
       items:
         $ref: '#/components/schemas/AdminScenario'
-      description: 固定三项
-      minItems: 3
+      description: 未删除的场景管理条目，按场景ID升序
       maxItems: 3
       examples:
       - - id: '1'
@@ -10717,6 +10857,8 @@ components:
           description: 以完成任务获得返利为由诱导垫付和追加投入。
           focus: 青年群体
           version: 0
+          watchEnabled: true
+          reverseEnabled: true
           createdAt: '2026-10-15T02:00:00.000Z'
           updatedAt: '2026-10-15T02:00:00.000Z'
         - id: '2'
@@ -10725,6 +10867,8 @@ components:
           description: 以投资收益诱导投入资金并支付额外费用。
           focus: 中年群体
           version: 0
+          watchEnabled: true
+          reverseEnabled: true
           createdAt: '2026-10-15T02:00:00.000Z'
           updatedAt: '2026-10-15T02:00:00.000Z'
         - id: '3'
@@ -10733,15 +10877,21 @@ components:
           description: 冒充亲友紧急借款并阻碍独立核实。
           focus: 老年群体
           version: 0
+          watchEnabled: true
+          reverseEnabled: true
           createdAt: '2026-10-15T02:00:00.000Z'
           updatedAt: '2026-10-15T02:00:00.000Z'
     ScenarioUpdate:
       type: object
-      description: 完整提交两个可编辑字段和读取时版本，不接受code/focus/目标
+      description: 提交文案和当前版本号，可分别更新两种演绎模式的启用状态
       properties:
         name: *id006
         description: *id007
         version: *id009
+        watchEnabled:
+          type: boolean
+        reverseEnabled:
+          type: boolean
       required:
       - name
       - description
@@ -14212,9 +14362,25 @@ components:
           description: 以完成任务获得返利为由诱导垫付和追加投入。
           focus: 青年群体
           version: 0
+          watchEnabled: true
+          reverseEnabled: true
           createdAt: '2026-10-15T02:00:00.000Z'
           updatedAt: '2026-10-15T02:00:00.000Z'
         requestId: 4aca43db-cd49-4b77-9abc-7e3490b55185
+    AdminContentDeleteResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          const: OK
+        message:
+          type: string
+        data:
+          type: 'null'
+        requestId:
+          $ref: '#/components/schemas/RequestId'
+      required: [code, message, data, requestId]
+      additionalProperties: false
     AdminScenarioListResponse:
       type: object
       description: AdminScenarioList 的统一成功响应
@@ -14245,6 +14411,8 @@ components:
           description: 以完成任务获得返利为由诱导垫付和追加投入。
           focus: 青年群体
           version: 0
+          watchEnabled: true
+          reverseEnabled: true
           createdAt: '2026-10-15T02:00:00.000Z'
           updatedAt: '2026-10-15T02:00:00.000Z'
         - id: '2'
@@ -14253,6 +14421,8 @@ components:
           description: 以投资收益诱导投入资金并支付额外费用。
           focus: 中年群体
           version: 0
+          watchEnabled: true
+          reverseEnabled: true
           createdAt: '2026-10-15T02:00:00.000Z'
           updatedAt: '2026-10-15T02:00:00.000Z'
         - id: '3'
@@ -14261,6 +14431,8 @@ components:
           description: 冒充亲友紧急借款并阻碍独立核实。
           focus: 老年群体
           version: 0
+          watchEnabled: true
+          reverseEnabled: true
           createdAt: '2026-10-15T02:00:00.000Z'
           updatedAt: '2026-10-15T02:00:00.000Z'
         requestId: 4aca43db-cd49-4b77-9abc-7e3490b55185

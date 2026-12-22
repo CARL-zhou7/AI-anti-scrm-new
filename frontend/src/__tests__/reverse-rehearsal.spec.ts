@@ -218,18 +218,76 @@ it('previews scene actions and submits the chosen action with the reviewed line'
   expect(actions.text()).toContain('开通场内体验页')
   expect(actions.text()).not.toContain('展示演练收益')
   await actions.setValue('SHARE_SAMPLE')
-  expect(view.get('[data-testid="reverse-action-preview"]').text()).toContain('任务说明')
-  await view.get('textarea').setValue('这是这次练习的说明。')
+  expect(view.get('[data-testid="reverse-action-preview"]').text()).toContain('动作说明')
+  await view.get('#reverse-action-description').setValue('虚构的活动规则说明，列出开始和结束时间。')
+  await view.get('#reverse-line').setValue('这是这次练习的说明。')
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(submit).toHaveBeenCalledExactlyOnceWith('9', expect.objectContaining({
     inputType: 'ACTION', actionKind: 'SHARE_SAMPLE', text: '这是这次练习的说明。',
+    actionDescription: '虚构的活动规则说明，列出开始和结束时间。',
   }))
 
   await view.setProps({ roundNo: 2, demo: { opened: true, points: 20 } })
   expect(view.get('[data-testid="reverse-demo"]').text()).toContain('20 演练积分')
   expect(view.get('#reverse-action').text()).toContain('展示演练收益')
   expect(view.get('#reverse-action').text()).not.toContain('开通场内体验页')
+  view.unmount()
+})
+
+it.each([
+  ['SHARE_FEEDBACK', '虚构群聊中有人询问如何核对来源。'],
+  ['SHARE_PLATFORM', '演练站点 portal.example，用于显示本场说明。'],
+  ['CUSTOM', '将通知和公开说明放在一起供对方比较。'],
+])('submits the edited scene description for %s', async (actionKind, actionDescription) => {
+  const submit = vi.spyOn(simulationApi, 'submitReverse').mockResolvedValue({ inputId: '31', roundNo: 1 })
+  const view = turn(1, null)
+  await view.get('#reverse-action').setValue(actionKind)
+  await view.get('#reverse-line').setValue('请看看这里的说明。')
+  expect(view.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await view.get('#reverse-action-description').setValue(actionDescription)
+  await view.get('form').trigger('submit')
+  expect(submit).toHaveBeenCalledExactlyOnceWith('9', expect.objectContaining({
+    inputType: 'ACTION', actionKind, actionDescription,
+  }))
+  view.unmount()
+})
+
+it('uses a fresh request key when the player edits the action after a lost response', async () => {
+  const submit = vi.spyOn(simulationApi, 'submitReverse')
+    .mockRejectedValueOnce(new ApiError(0, 'NETWORK_ERROR', '暂时离线'))
+    .mockResolvedValueOnce({ inputId: '31', roundNo: 1 })
+  const view = turn(1, null)
+  await view.get('#reverse-action').setValue('CUSTOM')
+  await view.get('#reverse-line').setValue('请核对一下。')
+  await view.get('#reverse-action-description').setValue('展示第一份说明。')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  await view.get('#reverse-action-description').setValue('展示修订后的说明。')
+  await view.get('form').trigger('submit')
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(submit.mock.calls[0][1].requestKey).not.toBe(submit.mock.calls[1][1].requestKey)
+  expect(submit.mock.calls[1][1].actionDescription).toBe('展示修订后的说明。')
+  view.unmount()
+})
+
+it('identifies an unsupported action response and keeps the player’s draft', async () => {
+  const submit = vi.spyOn(simulationApi, 'submitReverse').mockRejectedValueOnce(
+    new ApiError(400, 'VALIDATION_FAILED', '请检查输入信息', [
+      { field: 'actionKind', code: 'VALUE_INVALID', message: '请选择可用的演练动作' },
+    ]))
+  const view = turn(1, null)
+  await view.get('#reverse-line').setValue('这是我们自己做的一个公益平台，您先看看有兴趣了解吗')
+  await view.get('#reverse-action').setValue('CUSTOM')
+  await view.get('#reverse-action-description').setValue('给他看看我们自己搞得一个平台')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(submit).toHaveBeenCalledExactlyOnceWith('9', expect.objectContaining({
+    actionKind: 'CUSTOM', actionDescription: '给他看看我们自己搞得一个平台',
+  }))
+  expect(view.get('[role="alert"]').text()).toContain('当前后端无法识别所选动作')
+  expect(view.get<HTMLTextAreaElement>('#reverse-line').element.value).toContain('公益平台')
+  expect(view.get<HTMLTextAreaElement>('#reverse-action-description').element.value).toBe('给他看看我们自己搞得一个平台')
   view.unmount()
 })
 

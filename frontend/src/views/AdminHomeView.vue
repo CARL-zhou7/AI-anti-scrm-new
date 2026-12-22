@@ -11,7 +11,7 @@
     <div class="admin-entries">
       <section class="admin-panel admin-group">
         <h2>内容配置</h2>
-        <RouterLink to="/admin/scenarios"><strong>场景管理</strong><span>维护三个固定场景的名称与简介。</span></RouterLink>
+        <RouterLink to="/admin/scenarios"><strong>场景管理</strong><span>编辑文案、启停演绎模式和删除场景。</span></RouterLink>
         <RouterLink to="/admin/scammers"><strong>骗子画像管理</strong><span>维护身份、行为参数与头像。</span></RouterLink>
         <RouterLink to="/admin/victims"><strong>受害者画像管理</strong><span>维护身份、性格和各场景的信任参数。</span></RouterLink>
         <RouterLink to="/admin/trust-policy"><strong>信任分机制</strong><span>维护三项行动阈值。</span></RouterLink>

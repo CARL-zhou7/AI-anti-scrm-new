@@ -148,7 +148,7 @@ async function change(action: () => Promise<unknown>) {
       <p v-if="!loading && !error && !items.length && !trash.length" data-testid="activity-empty">{{ category.empty }}</p>
       <ul v-if="items.length" class="personal-activity">
         <li v-for="item in items" :key="`${item.mode ?? 'video'}:${item.targetId}`">
-          <div v-if="item.topicId && (item.kind === 'CONTRIBUTION' || item.kind === 'BRANCH')" class="activity-case">
+          <div v-if="item.topicId && (item.kind === 'CONTRIBUTION' || item.kind === 'BRANCH' || item.kind === 'REVIEW')" class="activity-case">
             <RouterLink :to="destination(item)">{{ item.title }}</RouterLink>
             <small>所属案例：{{ communityCaseLabel(item) }}</small>
           </div>

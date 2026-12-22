@@ -131,7 +131,9 @@ function selectFeed(filter: string) {
   const changed = feedFilter.value !== filter
   selectedTopicId.value = ''
   feedFilter.value = filter
-  if (filter !== 'HOT' && changed) void load()
+  if (filter === 'HOT') {
+    if (!rankingBusy.value) void loadRanking()
+  } else if (changed) void load()
 }
 
 // 热榜与主列表分别加载：热榜失败只显示行内提示，不影响列表与分页。
@@ -269,7 +271,11 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
           <p v-if="rankingError" class="ranking-load-error" data-testid="community-ranking-error" role="alert">
             热榜加载失败：{{ rankingError }} <button class="text-button" :disabled="rankingBusy" @click="loadRanking">重新读取热榜</button>
           </p>
-          <p v-if="!rankingBusy && !rankingError && !ranking.length" class="field-help" data-testid="community-ranking-empty">当前类型最近 7 天还没有进入热榜的已采纳案例。</p>
+          <div v-if="!rankingBusy && !rankingError && !ranking.length" class="field-help" data-testid="community-ranking-empty">
+            <p>{{ categoryFilter ? '这个类型暂无已采纳案例上榜。' : '暂无已采纳案例上榜。案例通过首次评议后才有资格上榜。' }}</p>
+            <button v-if="categoryFilter" type="button" class="text-button" @click="selectCategory('')">查看全部类型的热榜</button>
+            <button v-else-if="feedFilter === 'HOT'" type="button" class="text-button" @click="selectFeed('ALL')">返回案例列表</button>
+          </div>
           <div v-if="ranking.length" class="ranking-table" data-testid="community-ranking">
             <div class="ranking-row ranking-head" aria-hidden="true"><span>名次</span><span>案例</span><span>独立投票</span><span>评论</span><span>采纳补充</span><span>点赞(不计分)</span><span class="score-help" data-testid="community-score-help" title="总分（满分 100 分）= 独立有效投票人数 45% + 可见评论 25% + 已采纳且仍有效的实质修正/明确补充 30%；每项先按全站该指标的最大值归一化（0~1），加权后乘以 100。点赞仅展示，从不计分。">总分</span></div>
             <RouterLink v-for="row in ranking" :key="row.topicId" :to="`/community/cases/${row.topicId}`" class="ranking-row ranking-item" data-testid="community-ranking-row">

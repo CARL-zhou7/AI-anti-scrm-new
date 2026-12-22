@@ -66,6 +66,11 @@ async function confirm() {
       const active = await simulationApi.state(cause.activeSessionId).catch(() => null)
       if (active?.reverse && active.status === 'RUNNING') resumeId.value = active.sessionId
     }
+    if (cause instanceof ApiError && ['SCENARIO_UNAVAILABLE', 'PROFILE_UNAVAILABLE', 'EXPERIENCE_UNAVAILABLE'].includes(cause.code)) {
+      catalog.value = undefined
+      scenarioId.value = ''; victimId.value = ''; pending = undefined
+      step.value = 'scene'
+    }
     error.value = cause instanceof Error ? cause.message : '演练启动失败，请重试'
   } finally { busy.value = false }
 }
@@ -91,6 +96,7 @@ async function confirm() {
       <h2>选择场景</h2>
       <button v-if="!catalog && !busy" class="button button-light" type="button" @click="chooseScene">重新读取</button>
       <div v-if="catalog" class="options">
+        <p v-if="!catalog.scenarios.length" class="empty-state">暂无可用场景。</p>
         <button v-for="scenario in catalog.scenarios" :key="scenario.id" type="button"
           :aria-pressed="scenarioId === scenario.id" @click="scenarioId = scenario.id">
           <strong>{{ scenario.name }}</strong><span>{{ scenario.description }}</span>
