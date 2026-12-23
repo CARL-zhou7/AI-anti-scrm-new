@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
-import { get, login, logout, write } from '../src/api.js'
+import { asset, get, login, logout, write } from '../src/api.js'
 import { nextPresentation, panelTextSize, playedRounds, reveal, stageAction, startId, trendPlot, trendY } from '../src/presentation.js'
 import { profileDetailRows } from '../src/profileDetail.js'
 import { isOfficialNewsUrl, isRecommendedVictim, newsArt, portraitArt, riskColor } from '../src/ui.js'
@@ -50,6 +50,46 @@ test('session rotation, CSRF refresh and logout use the shared backend contract'
     ['/auth/logout', 'JSESSIONID=member', 'csrf-3']
   ])
   assert.equal(storage.size, 0)
+})
+
+test('expires asset downloads and discards an in-flight result from the previous login', async t => {
+  let now = 1_000
+  t.mock.method(Date, 'now', () => now)
+  const downloads = []
+  const path = '/anti.scam/v1/simulations/1/audio/2'
+  globalThis.uni = {
+    getStorageSync: () => '',
+    setStorageSync: () => {},
+    removeStorageSync: () => {},
+    async request({ url, data }) {
+      const loggedIn = url.endsWith('/auth/login')
+      return {
+        statusCode: 200,
+        data: { code: 'OK', data: loggedIn ? { role: 'USER' } : { token: 'token' } },
+        ...(loggedIn ? { cookies: ['JSESSIONID=' + data.username + '; Path=/'] } : {}),
+      }
+    },
+    downloadFile: options => new Promise(resolve => { downloads.push({ options, resolve }) }),
+  }
+  await login({ username: 'first' })
+  const old = asset(path)
+  const oldResult = assert.rejects(old, { code: 'SESSION_CHANGED' })
+  assert.equal(asset(path), old)
+  await login({ username: 'second' })
+  const current = asset(path)
+  assert.equal(downloads[0].options.header.Cookie, 'JSESSIONID=first')
+  assert.equal(downloads[1].options.header.Cookie, 'JSESSIONID=second')
+  downloads[0].resolve({ statusCode: 200, tempFilePath: '/old' })
+  await oldResult
+  assert.equal(asset(path), current)
+  downloads[1].resolve({ statusCode: 200, tempFilePath: '/current' })
+  assert.equal(await current, '/current')
+  now += 5 * 60_000
+  const expired = asset(path)
+  assert.notEqual(expired, current)
+  downloads[2].resolve({ statusCode: 200, tempFilePath: '/refreshed' })
+  assert.equal(await expired, '/refreshed')
+  await logout()
 })
 
 test('presentation only acknowledges ready media and handles Unicode reveal', () => {
