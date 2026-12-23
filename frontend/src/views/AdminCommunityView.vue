@@ -2,10 +2,13 @@
 import { onMounted, ref } from 'vue'
 import { adminCommunityApi } from '../api/community'
 import type { AdminCommunityEntry, PendingContributionView, RankView } from '../api/community'
-import { categories, categoryText } from '../api/cases'
+import { categoryText } from '../api/cases'
 import { formatShanghai } from '../utils/time'
+import CommunityTypeFilter from '../components/CommunityTypeFilter.vue'
 
 const category = ref('')
+const searchText = ref(''), keyword = ref('')
+let recordsRequest = 0, rankingRequest = 0
 const ranking = ref<RankView[]>([]), rankingAsOf = ref('')
 const rankingBusy = ref(true), rankingError = ref('')
 const pending = ref<PendingContributionView[]>([])
@@ -17,6 +20,38 @@ const sections = [
   ['branches', '分支管理'], ['pending', '异常复核'], ['ranking', '热榜'],
 ] as const
 type Section = typeof sections[number][0]
+const reviewActionLabels: Record<string, string> = {
+  INITIAL: '初始确认', AMEND: '修改评议', FORK: '分支评议', FACT: '事实归纳', ADAPTATION: '教学改编',
+}
+const recordStatusLabels: Record<string, Record<string, string>> = {
+  cases: { VISIBLE: '公开展示', RESTRICTED: '已限制展示' },
+  proposals: { QUEUED: '排队处理中', RUNNING: '正在归并', SUCCEEDED: '已归并', FAILED: '归并失败', CANCELLED: '已取消' },
+  reviews: { OPEN: '评议中', PASSED: '已通过', REJECTED: '未通过', SUPERSEDED: '已被替代' },
+  branches: { DRAFT: '草稿', ACTIVE: '使用中', SUSPENDED: '已暂停' },
+}
+function caseLabel(title: string | null | undefined, topicId: string) {
+  const name = (title ?? '').trim() || '未命名案例'
+  return `${name}(#${topicId})`
+}
+function recordTitle(record: AdminCommunityEntry, value: Section) {
+  if (value === 'cases') return caseLabel(record.caseTitle || record.title, record.topicId)
+  if (value === 'reviews') {
+    const [action, threshold] = record.title.split(' · ')
+    const label = reviewActionLabels[action] ?? '案例评议'
+    return threshold ? `${label}（通过门槛 ${threshold}）` : label
+  }
+  if (value === 'proposals') return record.title.replace(/^提议\s*#\s*/, '修改提议 ')
+  return record.title
+}
+function recordCaseLabel(record: AdminCommunityEntry) {
+  return caseLabel(record.caseTitle || '未命名案例', record.topicId)
+}
+function recordStatusText(value: Section, status: string) {
+  return recordStatusLabels[value]?.[status] ?? ''
+}
+function pendingCaseTitle(row: PendingContributionView) {
+  return row.caseTitle?.trim() || categoryText(row.category)
+}
 const section = ref<Section>('overview')
 const records = ref<AdminCommunityEntry[]>([]), recordsError = ref(''), recordsBusy = ref(false)
 const voteForm = ref({ reviewId: '', voterId: '', reason: '' })
@@ -39,28 +74,33 @@ async function invalidateVote() {
   finally { voteBusy.value = false }
 }
 async function selectSection(value: Section) {
+  const current = ++recordsRequest
   section.value = value
   records.value = []; recordsError.value = ''; recordsBusy.value = false
   if (value === 'overview' || value === 'pending' || value === 'ranking') return
   recordsBusy.value = true
   try {
-    const data = await adminCommunityApi.records(value)
-    if (section.value === value) records.value = data
+    const data = await adminCommunityApi.records(value, keyword.value || undefined)
+    if (current === recordsRequest) records.value = data
   } catch (cause) {
-    if (section.value === value) recordsError.value = cause instanceof Error ? cause.message : '记录读取失败'
-  } finally { if (section.value === value) recordsBusy.value = false }
+    if (current === recordsRequest) recordsError.value = cause instanceof Error ? cause.message : '记录读取失败'
+  } finally { if (current === recordsRequest) recordsBusy.value = false }
 }
 
 async function loadRanking() {
+  const current = ++rankingRequest
   rankingBusy.value = true; rankingError.value = ''
   try {
-    const page = await adminCommunityApi.ranking({ category: category.value || undefined })
+    const page = await adminCommunityApi.ranking({ category: category.value || undefined,
+      ...(keyword.value ? { search: keyword.value } : {}) })
+    if (current !== rankingRequest) return
     ranking.value = page.items
     rankingAsOf.value = page.asOf
   } catch (cause) {
+    if (current !== rankingRequest) return
     ranking.value = []; rankingAsOf.value = ''
     rankingError.value = cause instanceof Error ? cause.message : '加权热榜加载失败，请重试'
-  } finally { rankingBusy.value = false }
+  } finally { if (current === rankingRequest) rankingBusy.value = false }
 }
 async function loadPending() {
   pendingBusy.value = true; pendingError.value = ''
@@ -72,6 +112,11 @@ async function loadPending() {
   } finally { pendingBusy.value = false }
 }
 function selectCategory(value: string) { category.value = value; void loadRanking() }
+function submitSearch() {
+  keyword.value = searchText.value.trim()
+  void loadRanking()
+  void selectSection(section.value)
+}
 function pendingReason(row: PendingContributionView): string {
   if (row.processingNote) return row.processingNote
   const reasons: Record<string, string> = {
@@ -92,7 +137,7 @@ async function retry(row: PendingContributionView) {
   retrying.value = row.contributionId; pendingError.value = ''; pendingNote.value = ''
   try {
     const result = await adminCommunityApi.retry(row.contributionId)
-    pendingNote.value = `建议 #${result.contributionId} 已重新提交给 AI 归并。生成候选后将进入固定版本评议。`
+    pendingNote.value = `补充建议 ${result.contributionId} 已重新提交给 AI 归并。生成候选后将进入固定版本评议。`
     await loadPending()
   } catch (cause) {
     pendingError.value = cause instanceof Error ? cause.message : '重新提交归并失败，请重试'
@@ -105,7 +150,7 @@ async function moderate(row: PendingContributionView, decision: 'APPROVE' | 'REJ
   retrying.value = row.contributionId; pendingError.value = ''; pendingNote.value = ''
   try {
     await adminCommunityApi.moderate(row.contributionId, decision, reason)
-    pendingNote.value = decision === 'APPROVE' ? `建议 #${row.contributionId} 已复核放行，将重新生成候选并交成员投票。` : `建议 #${row.contributionId} 已退回，提交者可查看复核原因。`
+    pendingNote.value = decision === 'APPROVE' ? `补充建议 ${row.contributionId} 已复核放行，将重新生成候选并交成员投票。` : `补充建议 ${row.contributionId} 已退回，提交者可查看复核原因。`
     await loadPending()
   } catch (cause) { pendingError.value = cause instanceof Error ? cause.message : '复核提交失败，请重试' }
   finally { retrying.value = null }
@@ -121,10 +166,12 @@ onMounted(() => { void loadRanking(); void loadPending() })
           :aria-pressed="section === value" @click="selectSection(value)">{{ label }}</button>
       </nav>
       <p>近 7 天加权热榜：只有已采纳案例参与，统计最近 7 天；独立有效投票人数 45% + 可见评论 25% + 已采纳且仍有效的实质修正/明确补充 30%，每项按全站最大值归一化后加权。点赞仅展示，从不计分。</p>
-      <div class="category-filter" role="group" aria-label="按类型筛选热榜">
-        <button class="chip" :class="{ 'chip-active': category === '' }" @click="selectCategory('')">全部</button>
-        <button v-for="item in categories" :key="item.value" class="chip" :class="{ 'chip-active': category === item.value }" @click="selectCategory(item.value)">{{ item.label }}</button>
-      </div>
+      <form v-if="section !== 'pending'" class="community-search" @submit.prevent="submitSearch">
+        <label>标题或关键词 <input v-model="searchText" type="search" maxlength="120" /></label>
+        <button class="button button-light">搜索</button>
+      </form>
+      <CommunityTypeFilter v-show="section === 'overview' || section === 'ranking'" admin :model-value="category"
+        :load-types="adminCommunityApi.caseTypes" @select="selectCategory" />
     </header>
 
     <section v-if="section !== 'overview' && section !== 'ranking' && section !== 'pending'" class="configuration-section">
@@ -133,13 +180,18 @@ onMounted(() => { void loadRanking(); void loadPending() })
       <p v-else-if="recordsError" role="alert">{{ recordsError }} <button class="text-button" @click="selectSection(section)">重新读取</button></p>
       <p v-else-if="!records.length">暂无记录</p>
       <details v-for="record in records" :key="record.id" class="pending-content">
-        <summary>{{ record.title }} · {{ record.status }} · 案例 #{{ record.topicId }} · {{ formatShanghai(record.at) }}</summary>
-        <p class="record-detail">{{ record.detail }}</p>
+        <summary>
+          {{ recordTitle(record, section) }}
+          <template v-if="recordStatusText(section, record.status)"> · {{ recordStatusText(section, record.status) }}</template>
+          <template v-if="section !== 'cases'"> · {{ recordCaseLabel(record) }}</template>
+          · {{ formatShanghai(record.at) }}
+        </summary>
+        <p v-if="record.detail" class="record-detail">{{ record.detail }}</p>
         <button v-if="section === 'reviews'" class="text-button"
           @click="voteForm = { reviewId: record.id, voterId: '', reason: '' }; voteMessage = ''">作废已确认违规的票</button>
       </details>
       <form v-if="section === 'reviews' && voteForm.reviewId" class="pending-content" @submit.prevent="invalidateVote">
-        <h3>作废评议 #{{ voteForm.reviewId }} 的票</h3>
+        <h3>作废这条评议的票</h3>
         <label>投票人编号 <input v-model.trim="voteForm.voterId" required inputmode="numeric" /></label>
         <label>作废理由 <input v-model.trim="voteForm.reason" required maxlength="200" /></label>
         <button class="button button-light" :disabled="voteBusy">确认作废</button>
@@ -158,8 +210,8 @@ onMounted(() => { void loadRanking(); void loadPending() })
       <div v-if="ranking.length" class="admin-table" data-testid="admin-community-table">
         <div class="admin-row admin-head" aria-hidden="true"><span>名次</span><span>案例</span><span>独立投票</span><span>评论</span><span>采纳补充</span><span>点赞(不计分)</span><span class="score-help" data-testid="admin-score-help" title="总分（满分 100 分）= 独立有效投票人数 45% + 可见评论 25% + 已采纳且仍有效的实质修正/明确补充 30%；每项先按全站该指标的最大值归一化（0~1），加权后乘以 100。点赞仅展示，从不计分。">总分</span></div>
         <div v-for="row in ranking" :key="row.topicId" class="admin-row" data-testid="admin-community-row">
-          <span>#{{ row.rank }}</span>
-          <span>#{{ row.topicId }} · {{ categoryText(row.category) }}</span>
+          <span>{{ row.rank }}</span>
+          <span>{{ caseLabel(row.title || categoryText(row.category), row.topicId) }}</span>
           <span>{{ row.participantCount7d }}</span>
           <span>{{ row.commentCount7d }}</span>
           <span>{{ row.adoptedSupplementCount7d }}</span>
@@ -179,16 +231,16 @@ onMounted(() => { void loadRanking(); void loadPending() })
       <div v-if="pending.length" class="pending-list" data-testid="admin-pending-table">
         <article v-for="row in pending" :key="row.contributionId" class="pending-entry" data-testid="admin-pending-row">
           <header class="pending-heading">
-            <h3>建议 #{{ row.contributionId }}：{{ categoryText(row.category) }}</h3>
+            <h3>补充建议 {{ row.contributionId }}：{{ caseLabel(pendingCaseTitle(row), row.topicId) }}</h3>
             <span class="pending-status" data-testid="admin-pending-status">{{ row.retryable == null ? '详情待加载' : row.retryable ? '待重新归并' : row.errorCode === 'CONTENT_REVIEW_REQUIRED' ? '待内容复核' : row.errorCode === 'INPUT_UNSAFE_PENDING' ? '待安全复核' : '待核查' }}</span>
           </header>
           <dl class="pending-meta">
-            <div><dt>提交者</dt><dd data-testid="admin-pending-author">{{ row.authorName || '账号' }}（ID {{ row.authorId }}）</dd></div>
-            <div><dt>对应案例</dt><dd>#{{ row.topicId }}，基础版本 v{{ row.versionId }}</dd></div>
+            <div><dt>提交者</dt><dd data-testid="admin-pending-author">{{ row.authorName || '账号' }}（编号 {{ row.authorId }}）</dd></div>
+            <div><dt>对应案例</dt><dd>{{ caseLabel(pendingCaseTitle(row), row.topicId) }}</dd></div>
             <div><dt>提交时间</dt><dd>{{ formatShanghai(row.createdAt) }}</dd></div>
             <div><dt>最近处理时间</dt><dd>{{ formatShanghai(row.updatedAt) }}</dd></div>
           </dl>
-          <p v-if="row.sourceCommentId" class="field-help">由提交者本人的讨论 #{{ row.sourceCommentId }} 转为补充建议。</p>
+          <p v-if="row.sourceCommentId" class="field-help">由提交者本人的讨论 {{ row.sourceCommentId }} 转为补充建议。</p>
           <div class="pending-comparison">
             <section class="pending-content">
               <h4>原案例（社区固定版本）</h4>
@@ -217,7 +269,6 @@ onMounted(() => { void loadRanking(); void loadPending() })
               <button class="button button-light" :disabled="retrying !== null" data-testid="admin-moderation-reject" @click="moderate(row,'REJECT')">确认违规并退回</button>
             </div>
           </div>
-          <details v-if="row.errorCode" class="pending-diagnostics"><summary>查看技术信息</summary><p>错误码：{{ row.errorCode }}；记录状态：{{ row.status }}</p></details>
         </article>
       </div>
     </section>
@@ -229,6 +280,8 @@ onMounted(() => { void loadRanking(); void loadPending() })
 .case-heading { border-top:3px solid var(--navy); background:var(--ice); }
 .case-heading p { color:var(--muted); margin:0 0 12px; }
 .category-filter { display:flex; flex-wrap:wrap; gap:8px; }
+.community-search { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end; margin-top:12px; }
+.community-search label { display:grid; gap:4px; }
 .chip { border:1px solid var(--border); background:var(--surface); border-radius:999px; padding:6px 12px; cursor:pointer; }
 .chip-active { background:var(--navy); color:#fff; border-color:var(--navy); }
 .section-heading h2 { margin:0; }
@@ -257,8 +310,6 @@ onMounted(() => { void loadRanking(); void loadPending() })
 .moderation-form label { display:block; font-weight:700; margin-bottom:8px; }
 .moderation-form textarea { width:100%; box-sizing:border-box; }
 .moderation-form button { margin:4px 8px 0 0; }
-.pending-diagnostics { margin-top:14px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
-.pending-diagnostics summary { cursor:pointer; }
 @media (max-width:760px) {
   .pending-meta { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .pending-comparison { grid-template-columns:1fr; }

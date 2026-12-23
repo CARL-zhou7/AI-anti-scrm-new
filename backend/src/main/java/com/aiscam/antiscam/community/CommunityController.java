@@ -46,6 +46,11 @@ public class CommunityController {
         return ApiResponse.ok(ranking.ranking(account, category, asOf, cursor, limit));
     }
 
+    @GetMapping("/community/case-types")
+    public ApiResponse<java.util.List<String>> caseTypes(@AuthenticationPrincipal Account account) {
+        return ApiResponse.ok(service.caseTypes(account));
+    }
+
     /** Web detail for the community page; the contract CASE_READER detail is served by GET /cases/{id}. */
     @GetMapping("/community/cases/{id}")
     public ApiResponse<CommunityViews.CaseDetailView> detail(@AuthenticationPrincipal Account account,

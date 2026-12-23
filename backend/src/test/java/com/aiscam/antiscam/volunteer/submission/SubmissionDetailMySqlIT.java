@@ -16,6 +16,7 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.*;
 @DataJpaTest(showSql = false, properties = {"MYSQL_APP_PASSWORD=test-only",
         "app.content.voice-store=target/test-voice"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import({SubmissionService.class, RevisionAssistService.class, SubmissionAccess.class,
         SubmissionRepository.class, CaseReviewService.class, CaseReviewRepository.class,
         DomainJobRepository.class, MembershipService.class, VoiceTranscriptService.class,

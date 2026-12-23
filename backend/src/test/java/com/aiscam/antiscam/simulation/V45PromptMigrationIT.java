@@ -50,10 +50,10 @@ class V45PromptMigrationIT {
                 """);
         }
 
-        var latest = Flyway.configure().dataSource(url, "root", "").load();
-        latest.migrate();
-        latest.validate();
-        assertTrue(Integer.parseInt(latest.info().current().getVersion().getVersion()) >= 45);
+        var migration = Flyway.configure().dataSource(url, "root", "").target("45").load();
+        migration.migrate();
+        migration.validate();
+        assertEquals("45", migration.info().current().getVersion().getVersion());
 
         try (var c = DriverManager.getConnection(url, "root", "")) {
             assertEquals(pinnedIds, query(c, "SELECT CONCAT_WS(',',scammer_prompt_id,event_prompt_id,narrator_prompt_id) "
@@ -73,8 +73,7 @@ class V45PromptMigrationIT {
                     + "AND template_content LIKE '%V3.5按整轮提取证据%'"));
             assertEquals("1", query(c, "SELECT COUNT(*) FROM agent_prompt WHERE prompt_type='NARRATOR' AND is_active=1 "
                     + "AND template_content LIKE '%methodShort 是 2 至 12 字的手段标签%'"));
-            // Exactly one active version per touched type. Later migrations may add a newer version (V49 adds the
-            // scene-rule variable to SCAMMER), but they must never leave two active rows for one type.
+            // Exactly one active V45 version per touched type.
             assertEquals("3", query(c, "SELECT COUNT(*) FROM agent_prompt WHERE is_active=1 AND prompt_type IN "
                     + "('SCAMMER','EVENT','NARRATOR')"));
             assertEquals("1", query(c, "SELECT COUNT(*) FROM agent_prompt WHERE is_active=1 AND prompt_type='SCAMMER' "

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ApiError } from '../../api/http'
 import { isLocalShareLink, newRequestKey, sharePageUrl, tokenFromShareUrl, videoApi } from '../../api/video'
-import type { VideoShare, VideoSummary } from '../../api/types'
+import type { VideoSummary } from '../../api/types'
 
 /**
  * V4 WATCH video card. Generation is explicit (one click per completed rehearsal); a successful render never creates

@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 @RestController
-@RequestMapping("/anti.scam/v1/voice-transcripts")
+@RequestMapping({"/anti.scam/v1/voice-transcripts", "/anti.scam/v1/admin/voice-transcripts"})
 public class VoiceTranscriptController {
     private final VoiceTranscriptService service;
 

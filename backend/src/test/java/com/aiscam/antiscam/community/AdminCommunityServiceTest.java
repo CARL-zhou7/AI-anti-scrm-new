@@ -18,7 +18,7 @@ class AdminCommunityServiceTest {
     void includesSubmitterFullSuggestionFrozenCaseAndOnlyTheCitedRedactedSources() {
         var contribution = contribution("补充：对方另一个号码是 13812345678。", 41L, "INVALID_MODEL_OUTPUT");
         when(community.pendingContributions(20)).thenReturn(List.of(new CommunityRepository.PendingContributionRow(
-                contribution, "synthetic-volunteer", "TASK_REBATE", "案例中留有号码 13900003333。",
+                contribution, "synthetic-volunteer", "TASK_REBATE", "刷单返利诈骗", "案例中留有号码 13900003333。",
                 List.of(new CommunityViews.Source("5", "TESTIMONY", "收款卡号 6222020200112233445", null),
                         new CommunityViews.Source("6", "DOCUMENT", "未被引用的材料", null)), "FAILED")));
 
@@ -31,6 +31,7 @@ class AdminCommunityServiceTest {
         assertEquals(List.of("5"), row.sources().stream().map(CommunityViews.Source::id).toList());
         assertFalse(row.sources().getFirst().quote().contains("6222020200112233445"));
         assertEquals("19", row.sourceCommentId());
+        assertEquals("刷单返利诈骗", row.caseTitle());
         assertEquals(Instant.EPOCH, row.createdAt());
         assertTrue(row.retryable());
     }
@@ -38,7 +39,7 @@ class AdminCommunityServiceTest {
     @Test
     void keepsUnsafeOrMissingContentAsAPlaceholderAndDoesNotOfferAnUnavailableRetry() {
         when(community.pendingContributions(20)).thenReturn(List.of(new CommunityRepository.PendingContributionRow(
-                contribution("", null, "INPUT_UNSAFE_PENDING"), "synthetic-volunteer", "TASK_REBATE", null,
+                contribution("", null, "INPUT_UNSAFE_PENDING"), "synthetic-volunteer", "TASK_REBATE", "刷单返利诈骗", null,
                 List.of(), null)));
         var row = service.pendingContributions(20).getFirst();
         assertEquals(CommunityRedactor.PENDING_DISPLAY, row.text());

@@ -20,6 +20,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Propagation;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DataJpaTest(showSql = false, properties = {"MYSQL_APP_PASSWORD=test-only",
         "app.content.voice-store=target/test-voice", "app.v4.case-check.retry-backoff-seconds=1"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import({SubmissionService.class, SubmissionAccess.class, SubmissionRepository.class, CaseReviewService.class,
         CaseReviewRepository.class, DomainJobRepository.class, VoiceTranscriptService.class,
         VoiceTranscriptRepository.class, VoiceAudioStore.class, CaseCheckExecutor.class, AppealService.class,

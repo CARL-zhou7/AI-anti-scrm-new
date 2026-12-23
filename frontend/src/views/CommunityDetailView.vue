@@ -9,7 +9,7 @@ import {
   type ContributionBody, type JobStatus, type RankView, type ReviewView, type Vote,
 } from '../api/community'
 import { useAuthStore } from '../stores/auth'
-import { categoryText } from '../api/cases'
+import { categoryText, newRequestKey } from '../api/cases'
 import { formatShanghai } from '../utils/time'
 import { condenseSegments, wordDiff, type DiffSegment } from '../utils/wordDiff'
 import CommunityNotices from '../components/CommunityNotices.vue'
@@ -435,7 +435,7 @@ async function submitContribution() {
       ...(sourceUrl.value ? { sources: [{ type: 'LINK', quote: proposalReason.value || '志愿者补充来源', url: sourceUrl.value }] } : {}),
       sourceRefs: contributionRefs.value,
       ...(sourceCommentId.value ? { sourceCommentId: sourceCommentId.value } : {}),
-      requestKey: crypto.randomUUID(),
+      requestKey: newRequestKey(),
     })
     contributionStatus.value = created.status
     contributionId.value = created.contributionId

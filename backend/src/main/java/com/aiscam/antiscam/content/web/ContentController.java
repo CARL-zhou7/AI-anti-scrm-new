@@ -13,7 +13,7 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/anti.scam/v1")
+@RequestMapping({"/anti.scam/v1", "/anti.scam/v1/admin/demo/content"})
 public class ContentController {
     private final ContentService content;
     public ContentController(ContentService content) { this.content = content; }

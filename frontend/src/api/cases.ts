@@ -1,4 +1,5 @@
 import { http } from './http'
+import { newChatUuid } from '../utils/chatUuid'
 
 export type Category = string
 export type ContentVerdict = 'PENDING' | 'PASS' | 'REJECT' | 'HOLD'
@@ -104,5 +105,5 @@ export const casesApi = {
 }
 
 export function newRequestKey(): string {
-  return crypto.randomUUID()
+  return newChatUuid()
 }

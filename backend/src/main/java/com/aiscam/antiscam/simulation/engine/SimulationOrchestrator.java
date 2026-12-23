@@ -115,6 +115,9 @@ public class SimulationOrchestrator implements SimulationSignals {
         final Map<Integer, String> scammerGuidance = new ConcurrentHashMap<>();
         final Map<Integer, List<String>> discardedScammerLines = new ConcurrentHashMap<>();
         boolean recoveryScheduled;
+        int recoveryRound;
+        RoundPhase recoveryPhase;
+        int recoveryAttempts;
         final Map<Integer, CompletableFuture<PreparedLine>> victim = new ConcurrentHashMap<>();
         final Map<Integer, CompletableFuture<PreparedAnalysis>> analysis = new ConcurrentHashMap<>();
         final Map<String, AtomicInteger> attempts = new ConcurrentHashMap<>();
@@ -136,6 +139,7 @@ public class SimulationOrchestrator implements SimulationSignals {
             if (session == null || !session.isRunning()) return;
             Live live = load(session);
             lives.put(sessionId, live);
+            hub.trackDisconnects(sessionId);
             scheduleDeadline(live, session);
             if (!live.reverse) prepareScammer(live, 1, List.of());
         });
@@ -201,7 +205,8 @@ public class SimulationOrchestrator implements SimulationSignals {
     }
 
     @Override
-    public void terminated(long sessionId, boolean interrupted) {        lanes.run(sessionId, () -> {
+    public void terminated(long sessionId, boolean interrupted) {
+        lanes.run(sessionId, () -> {
             Live live = lives.remove(sessionId);
             if (live != null) {
                 live.alive = false;
@@ -213,6 +218,7 @@ public class SimulationOrchestrator implements SimulationSignals {
             }
             audio.release(sessionId);
             if (interrupted) hub.close(sessionId);
+            else hub.stopTrackingDisconnects(sessionId);
         });
     }
 
@@ -235,9 +241,11 @@ public class SimulationOrchestrator implements SimulationSignals {
 
     private void recover(Live live, InterruptionCode failure) {
         if (live == null || !live.alive || live.recoveryScheduled) return;
-        if (live.reverse && failure != InterruptionCode.PERSISTENCE_FAILED) {
-            transitions.interrupt(live.id, failure);
-            return;
+        if (failure != InterruptionCode.PERSISTENCE_FAILED) {
+            if (live.reverse || live.recoveryAttempts >= properties.getLlm().getTransientRetries()) {
+                transitions.interrupt(live.id, failure);
+                return;
+            }
         }
         live.recoveryScheduled = true;
         log.warn("Simulation {} temporarily unavailable ({}); retrying from saved phase", live.id, failure);
@@ -250,6 +258,7 @@ public class SimulationOrchestrator implements SimulationSignals {
                 int n = session.getCurrentRoundNo();
                 if (n == 0) { changed(live.id); return; }
                 var round = rounds.findBySessionIdAndRoundNo(live.id, n).orElseThrow();
+                if (failure != InterruptionCode.PERSISTENCE_FAILED) live.recoveryAttempts++;
                 switch (round.getPhase()) {
                     case SCAMMER_GENERATING -> live.scammer.remove(n);
                     case VICTIM_GENERATING -> { live.victim.remove(n); live.analysis.remove(n); }
@@ -287,6 +296,11 @@ public class SimulationOrchestrator implements SimulationSignals {
         int n = session.getCurrentRoundNo();
         if (n == 0) return; // waiting for the opening receipt
         var round = rounds.findBySessionIdAndRoundNo(sessionId, n).orElseThrow();
+        if (live.recoveryRound != n || live.recoveryPhase != round.getPhase()) {
+            live.recoveryRound = n;
+            live.recoveryPhase = round.getPhase();
+            live.recoveryAttempts = 0;
+        }
         switch (round.getPhase()) {
             case WAITING_USER_INPUT -> { /* Waiting for the owner's explicit submission. */ }
             case SCAMMER_GENERATING -> {
@@ -809,6 +823,9 @@ public class SimulationOrchestrator implements SimulationSignals {
         }
         var scammer = snapshots.read(session.getScammerSnapshot());
         String scriptKey = scammer.path("name").asText();
+        if (ConfigurationSnapshots.trustV3(session) && !session.isReverse() && !scriptKey.startsWith("剧本:")) {
+            scriptKey = "剧本:default-v35";
+        }
         live.scene = new AgentScene(ScenarioCode.valueOf(scenario.path("scenario_code").asText()), scenario.path("name").asText(),
                 description, snapshots.scammerText(session.getScammerSnapshot()),
                 trustV1 ? snapshots.victimVisibleText(session.getVictimSnapshot()) : snapshots.victimText(session.getVictimSnapshot()), scriptKey,

@@ -502,7 +502,7 @@ public class AgentRunner {
             }
         }
         if (scene.trustV3()) {
-            prompt += "\n【V3.5 整轮解说】本轮不是最后一轮时不要判断胜负，candidateOutcome与candidateReason必须为null；"
+            prompt += "\n【V3.5 整轮解说】胜负由程序结算，每轮的candidateOutcome与candidateReason必须为null；"
                     + "attitudeEvents必须为[]（整轮证据由EVENT任务单独提取，重复输出会二次计分）。"
                     + "speechAnalysis与methodAnalysis保持完整分析，供复盘报告使用；methodShort输出2至12字的手段标签，"
                     + "intentShort输出12至40字的意图句，建议目标18至24字，只用一句说明手段与目的，不复述金额、截图细节和完整经过。"

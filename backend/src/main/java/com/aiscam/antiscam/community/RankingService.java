@@ -52,16 +52,22 @@ public class RankingService {
     @Transactional(readOnly = true)
     public CommunityViews.RankPage ranking(Account account, String category, String asOfParam, String cursor,
                                            int limit) {
-        return ranking(account, category, asOfParam, cursor, limit, true);
+        return ranking(account, category, "", asOfParam, cursor, limit, true);
     }
 
     /** Admin and community share exactly the same weighted rule; only the role gate differs. */
     @Transactional(readOnly = true)
     public CommunityViews.RankPage adminRanking(Account account, String category, String asOf, int limit) {
-        return ranking(account, category, asOf, null, limit, false);
+        return ranking(account, category, "", asOf, null, limit, false);
     }
 
-    private CommunityViews.RankPage ranking(Account account, String category, String asOfParam, String cursor,
+    @Transactional(readOnly = true)
+    public CommunityViews.RankPage adminRanking(Account account, String category, String search, String asOf, int limit) {
+        return ranking(account, category, CommunityService.searchTerm(search).toLowerCase(java.util.Locale.ROOT),
+                asOf, null, limit, false);
+    }
+
+    private CommunityViews.RankPage ranking(Account account, String category, String search, String asOfParam, String cursor,
                                             int limit, boolean volunteerOnly) {
         // Community callers must be active volunteers; admin callers are gated by the security layer so the same
         // weighted rule can be reused without requiring a volunteer membership.
@@ -88,9 +94,10 @@ public class RankingService {
         }
         ranked.sort(Comparator.comparing(Ranked::score).reversed()
                 .thenComparing(entry -> entry.row().topicId()));
-        List<Ranked> filtered = normalized == null ? ranked
-                : ranked.stream().filter(entry -> normalized.equals(normalizeCategory(entry.row().category())))
-                        .toList();
+        List<Ranked> filtered = ranked.stream()
+                .filter(entry -> normalized == null || normalized.equals(normalizeCategory(entry.row().category())))
+                .filter(entry -> search.isEmpty() || java.util.Objects.toString(entry.row().title(), normalizeCategory(entry.row().category()))
+                        .toLowerCase(java.util.Locale.ROOT).contains(search)).toList();
         int end = Math.min(filtered.size(), offset + limit);
         List<CommunityViews.RankView> items = new ArrayList<>();
         for (int index = offset; index < end; index++) {
@@ -98,7 +105,7 @@ public class RankingService {
             var row = entry.row();
             items.add(new CommunityViews.RankView(Long.toString(row.topicId()),
                     ranked.indexOf(entry) + 1, row.category(), entry.score().toPlainString(), row.voters7d(),
-                    row.comments7d(), row.supplements7d(), row.likeCount7d(), row.lastDiscussionAt(), asOf));
+                    row.comments7d(), row.supplements7d(), row.likeCount7d(), row.lastDiscussionAt(), asOf, row.title()));
         }
         String next = end < filtered.size() ? cursors.encode(scope, account.id(), asOf.toEpochMilli() + ":" + end)
                 : null;

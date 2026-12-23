@@ -6,6 +6,7 @@ import { communityExperienceApi, type CommunityExperience } from '../api/communi
 import { simulationApi } from '../api/simulation'
 import type { ReverseCatalog, StartRequest } from '../api/types'
 import ProfileDetail from '../components/ProfileDetail.vue'
+import { newChatUuid } from '../utils/chatUuid'
 
 const router = useRouter()
 const route = useRoute()
@@ -53,7 +54,7 @@ async function confirm() {
   if (!pending || pending.scenarioId !== scenarioId.value || pending.scammerProfileId !== avatarId
       || pending.victimProfileId !== victimId.value || pending.stageRole !== role
       || pending.communityExperienceId !== experience.value?.id) {
-    pending = { mode: 'REVERSE', startRequestId: crypto.randomUUID(), scenarioId: scenarioId.value,
+    pending = { mode: 'REVERSE', startRequestId: newChatUuid(), scenarioId: scenarioId.value,
       scammerProfileId: avatarId, victimProfileId: victimId.value, stageRole: role,
       ...(experience.value ? { communityExperienceId: experience.value.id } : {}) }
   }

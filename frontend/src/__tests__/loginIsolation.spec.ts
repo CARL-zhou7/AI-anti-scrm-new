@@ -1,12 +1,56 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import App from '../App.vue'
 import { authApi } from '../api/auth'
+import { apiUrl } from '../api/http'
 import { loginRole } from '../api/loginRole'
 import router from '../router'
+import { useAuthStore } from '../stores/auth'
 
 afterEach(() => { vi.restoreAllMocks(); loginRole.clear(); window.history.replaceState(null, '', '/') })
+
+it('keeps all authenticated demo resources in the administrator session scope', () => {
+  const paths = ['/simulations', '/simulations/5/events', '/community-experiences?topicId=1',
+    '/community-experiences/admitted%3A30', '/voice-transcripts', '/voice-transcripts/8']
+  loginRole.set('ADMIN')
+  for (const path of paths) expect(apiUrl(path)).toBe('/anti.scam/v1/admin' + path)
+  expect(apiUrl('/scenarios')).toBe('/anti.scam/v1/admin/demo/content/scenarios')
+  expect(apiUrl('/avatars/portrait')).toBe('/anti.scam/v1/admin/demo/content/avatars/portrait')
+  loginRole.set('USER')
+  for (const path of paths) expect(apiUrl(path)).toBe('/anti.scam/v1' + path)
+})
+
+it('removes a private full-screen page even when its leave guard blocks navigation', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const auth = useAuthStore()
+  auth.account = { id: '102', username: 'admin', role: 'ADMIN' }
+  auth.ready = true
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
+  const allowLeave = vi.fn(() => false)
+  const removeRoute = router.addRoute({
+    path: '/fullscreen-isolation-test', name: 'fullscreen-isolation-test',
+    meta: { role: 'ADMIN', fullscreen: true }, component: defineComponent({
+      setup() {
+        onBeforeRouteLeave(allowLeave)
+        return () => h('div', { 'data-testid': 'private-stage' }, '上一账号的演绎')
+      },
+    }),
+  })
+  await router.push('/fullscreen-isolation-test')
+  const app = mount(App, { global: { plugins: [pinia, router] } })
+  expect(app.find('[data-testid="private-stage"]').exists()).toBe(true)
+  window.dispatchEvent(new Event('session-expired'))
+  await flushPromises()
+  expect(allowLeave).toHaveBeenCalled()
+  expect(app.find('[data-testid="private-stage"]').exists()).toBe(false)
+  app.unmount()
+  await router.push('/login')
+  removeRoute()
+})
 
 it('keeps direct registration open when the initial session check returns 401', async () => {
   setActivePinia(createPinia())

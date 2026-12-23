@@ -18,6 +18,7 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Propagation;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DataJpaTest(showSql = false, properties = {"MYSQL_APP_PASSWORD=test-only",
         "app.content.voice-store=target/test-voice"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import({SubmissionService.class, SubmissionAccess.class, SubmissionRepository.class, CaseReviewService.class,
         CaseReviewRepository.class, DomainJobRepository.class, VoiceTranscriptService.class,
         VoiceTranscriptRepository.class, VoiceAudioStore.class, MembershipService.class,
@@ -87,7 +89,7 @@ class SubmissionMySqlIT {
             var migration = Flyway.configure().dataSource(blank.getJdbcUrl(), blank.getUsername(), blank.getPassword()).load();
             migration.migrate();
             migration.validate();
-            assertEquals("73", migration.info().current().getVersion().getVersion());
+            assertEquals(0, migration.info().pending().length);
         }
     }
 
@@ -102,7 +104,7 @@ class SubmissionMySqlIT {
     @Test
     void upgradeRaceOwnershipReplayAndAtomicity() throws Exception {
         flyway.validate();
-        assertEquals("73", flyway.info().current().getVersion().getVersion());
+        assertEquals(0, flyway.info().pending().length);
         assertEquals("ACTIVE", membership.current(7).status());
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM volunteer_membership WHERE row_version=1", Integer.class));
         var initial = input(null).put("reportedAmountYuan", 4294967295L);

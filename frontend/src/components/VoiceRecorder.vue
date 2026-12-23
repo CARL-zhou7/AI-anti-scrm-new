@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, http } from '../api/http'
+import { newChatUuid } from '../utils/chatUuid'
 
 type Phase = 'idle' | 'requesting' | 'recording' | 'uploading' | 'transcribing'
 interface Transcript {
@@ -168,7 +169,7 @@ async function finish(recordingAttempt: number) {
   const form = new FormData()
   form.append('audio', blob, `recording.${extension(blob.type)}`)
   form.append('purpose', props.purpose)
-  form.append('requestKey', newRequestKey())
+  form.append('requestKey', newChatUuid())
   phase.value = 'uploading'
   try {
     const created = await http.postForm<Transcript>('/voice-transcripts', form)
@@ -295,10 +296,6 @@ function extension(mime: string) {
   if (value.includes('mpeg') || value.includes('mp3')) return 'mp3'
   if (value.includes('wav')) return 'wav'
   return 'webm'
-}
-
-function newRequestKey() {
-  return crypto.randomUUID()
 }
 
 function clearTick() {

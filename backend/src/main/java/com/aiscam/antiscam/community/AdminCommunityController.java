@@ -32,9 +32,10 @@ public class AdminCommunityController {
     @GetMapping("/ranking")
     public ApiResponse<CommunityViews.RankPage> ranking(@AuthenticationPrincipal Account account,
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String search,
             @RequestParam(required = false) String asOf,
             @RequestParam(defaultValue = "20") int limit) {
-        return ApiResponse.ok(ranking.adminRanking(account, category, asOf, limit));
+        return ApiResponse.ok(ranking.adminRanking(account, category, search, asOf, limit));
     }
 
     @GetMapping("/contributions/pending")
@@ -49,8 +50,14 @@ public class AdminCommunityController {
 
     @GetMapping("/records")
     public ApiResponse<List<CommunityViews.AdminEntry>> records(@RequestParam String section,
+            @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "50") int limit) {
-        return ApiResponse.ok(adminCommunity.records(section, limit));
+        return ApiResponse.ok(adminCommunity.records(section, search, limit));
+    }
+
+    @GetMapping("/case-types")
+    public ApiResponse<List<String>> caseTypes() {
+        return ApiResponse.ok(adminCommunity.caseTypes());
     }
 
     @PostMapping("/contributions/{id}/retry")

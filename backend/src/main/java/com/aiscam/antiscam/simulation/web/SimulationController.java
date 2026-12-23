@@ -104,8 +104,6 @@ public class SimulationController {
     @PostMapping(path = "/{id}/inputs", headers = "X-Contract-Version=4")
     public ResponseEntity<ApiResponse<ReverseInputResult>> submitReverse(@PathVariable String id,
             @RequestBody ReverseInputRequest body, Authentication auth) {
-        if (role(auth) != com.aiscam.antiscam.auth.domain.UserRole.USER)
-            throw com.aiscam.antiscam.common.error.ApiException.notFound();
         var result = service.submitReverse(userId(auth), id, body);
         return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK)
                 .header("Cache-Control", "no-store").body(ApiResponse.ok(result.input()));

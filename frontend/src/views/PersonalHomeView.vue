@@ -146,6 +146,8 @@ async function change(action: () => Promise<unknown>) {
       <p v-if="actionError" role="alert">{{ actionError }}</p>
       <button v-if="error" class="button button-light" @click="load(cursor)">重新读取</button>
       <p v-if="!loading && !error && !items.length && !trash.length" data-testid="activity-empty">{{ category.empty }}</p>
+      <RouterLink v-if="category.kind === 'REVERSE' && !loading && !error && !items.length"
+        class="button button-primary" to="/configuration" data-testid="reverse-start">开始体验</RouterLink>
       <ul v-if="items.length" class="personal-activity">
         <li v-for="item in items" :key="`${item.mode ?? 'video'}:${item.targetId}`">
           <div v-if="item.topicId && (item.kind === 'CONTRIBUTION' || item.kind === 'BRANCH' || item.kind === 'REVIEW')" class="activity-case">

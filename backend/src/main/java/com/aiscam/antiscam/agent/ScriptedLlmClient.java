@@ -63,7 +63,7 @@ public class ScriptedLlmClient implements LlmClient {
                 output = output.replace("\"{{payment_id}}\"", payment.group(1));
             }
             if (request.role() == AgentRole.REPORT && output.contains("{{outcome}}")) {
-                var outcome = java.util.regex.Pattern.compile("(?m)^(已受骗|已识破|超限结束|未形成受骗或识破结论|大额投入目标达成|受骗后及时止损|演绎结果未定|未受骗结束)[（：]([^\\r\\n]*)").matcher(request.prompt());
+                var outcome = java.util.regex.Pattern.compile("(?m)^(骗子胜|受害者胜|未形成胜负结论|已受骗|已识破|超限结束|未形成受骗或识破结论|大额投入目标达成|受骗后及时止损|演绎结果未定|未受骗结束)[（：]([^\\r\\n]*)").matcher(request.prompt());
                 if (!outcome.find()) throw new AgentCallException(category,false,"script requires saved outcome");
                 output = output.replace("{{outcome}}",outcome.group(1));
                 output = output.replace("\"{{ending_reason}}\"",mapper.writeValueAsString(outcome.group(2)));

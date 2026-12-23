@@ -63,13 +63,13 @@ public class SecurityConfig {
                                         authentication.get().getAuthorities().stream()
                                                 .noneMatch(role -> role.getAuthority().equals("ROLE_ADMIN"))))
                         .requestMatchers("/anti.scam/v1/home", "/anti.scam/v1/news", "/anti.scam/v1/me/membership").hasRole("USER")
-                        .requestMatchers("/anti.scam/v1/cases", "/anti.scam/v1/cases/**", "/anti.scam/v1/voice-transcripts",
-                                "/anti.scam/v1/voice-transcripts/**", "/anti.scam/v1/me/activity",
+                        .requestMatchers("/anti.scam/v1/cases", "/anti.scam/v1/cases/**", "/anti.scam/v1/me/activity",
                                 "/anti.scam/v1/me/trash", "/anti.scam/v1/videos/*/favorite",
                                 "/anti.scam/v1/videos/*/visits", "/anti.scam/v1/videos/*/saved-media").hasRole("USER")
                         .requestMatchers("/anti.scam/v1/community/**", "/anti.scam/v1/reviews/**",
                                 "/anti.scam/v1/branches/**", "/anti.scam/v1/contributions/**").hasRole("USER")
-                        .requestMatchers("/anti.scam/v1/community-experiences", "/anti.scam/v1/community-experiences/**").hasRole("USER")
+                        .requestMatchers("/anti.scam/v1/community-experiences", "/anti.scam/v1/community-experiences/**",
+                                "/anti.scam/v1/voice-transcripts", "/anti.scam/v1/voice-transcripts/**").hasRole("USER")
                         .requestMatchers("/anti.scam/v1/chat/**", "/anti.scam/v1/conversation-analyses/**").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/scenarios",
                                 "/anti.scam/v1/scammer-profiles/**", "/anti.scam/v1/victim-profiles/**",
@@ -79,8 +79,7 @@ public class SecurityConfig {
                         .requestMatchers("/anti.scam/v1/admin/**").hasRole("ADMIN")
                         // Personal history stays USER-only: the list and the detail view of the caller's own runs.
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/anti.scam/v1/simulations",
-                                "/anti.scam/v1/simulations/*/detail",
-                                "/anti.scam/v1/simulations/reverse/catalog").hasRole("USER")
+                                "/anti.scam/v1/simulations/*/detail").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.DELETE, "/anti.scam/v1/simulations/*",
                                 "/anti.scam/v1/videos/*").hasRole("USER")
                         .requestMatchers(org.springframework.http.HttpMethod.POST, "/anti.scam/v1/simulations/*/restore",

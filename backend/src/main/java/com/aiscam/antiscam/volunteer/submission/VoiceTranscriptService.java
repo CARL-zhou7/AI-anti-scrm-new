@@ -1,5 +1,6 @@
 package com.aiscam.antiscam.volunteer.submission;
 
+import com.aiscam.antiscam.auth.domain.UserRole;
 import com.aiscam.antiscam.auth.web.dto.Account;
 import com.aiscam.antiscam.common.error.ApiException;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -46,7 +47,8 @@ public class VoiceTranscriptService {
                 || !requestKey.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
             throw invalid("请检查录音用途和请求编号");
         }
-        long owner = access.account(account, true, "DISCUSSION".equals(purpose));
+        if (account.role() == UserRole.ADMIN && !"REVERSE".equals(purpose)) throw ApiException.notFound();
+        long owner = access.account(account, true, "DISCUSSION".equals(purpose), true);
         String mime = AudioDuration.mime(audio.getContentType());
         if (audio.isEmpty()) throw invalid("音频文件为空");
         if (audio.getSize() > MAX_BYTES) throw tooLarge();
@@ -77,10 +79,11 @@ public class VoiceTranscriptService {
 
     @Transactional
     public TranscriptView get(Account account, String id) {
-        long owner = access.account(account, false, false);
+        long owner = access.account(account, false, false, true);
         long transcriptId = parse(id);
         var row = transcripts.find(transcriptId).filter(value -> value.ownerId() == owner)
                 .orElseThrow(ApiException::notFound);
+        if (account.role() == UserRole.ADMIN && !"REVERSE".equals(row.purpose())) throw ApiException.notFound();
         if (row.expiresAt().isBefore(Instant.now())) {
             transcripts.expired(transcriptId, Instant.now());
             throw new ApiException(409, "RESOURCE_EXPIRED", "语音转写草稿已过期，请重新录制或改用文字");

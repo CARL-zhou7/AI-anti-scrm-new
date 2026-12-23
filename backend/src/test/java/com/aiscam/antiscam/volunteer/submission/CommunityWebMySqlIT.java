@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.aiscam.antiscam.auth.domain.UserRole;
 import com.aiscam.antiscam.auth.web.dto.Account;
@@ -53,6 +54,7 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -68,6 +70,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * Synthetic accounts and a fixed review clock keep the 24h boundary deterministic; the two model boundaries are
  * replaced because no external model is called in an isolated test.
  */
+@Testcontainers // Keep MySQL alive until the Spring context closes.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, properties = {
         "app.simulation.llm.provider=scripted", "app.simulation.tts.provider=silent",
         "app.security.session-cookie-secure=false", "app.v4.case-check.worker-enabled=false",
@@ -75,7 +78,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "app.v4.case-check.retry-backoff-seconds=1", "app.v4.community.merge-backoff-seconds=0"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CommunityWebMySqlIT {
     private static final String PASSWORD = "Synthetic!2026";
     private static final Instant BASE = Instant.parse("2026-02-01T00:00:00Z");
@@ -276,6 +279,56 @@ class CommunityWebMySqlIT {
     }
 
     @Test
+    void administratorDemosCanUseAdmittedAndReviewedCasesInTheirOwnSession() throws Exception {
+        Session owner = login("webowner");
+        user("webadmin", "ADMIN");
+        Session admin = login("webadmin");
+        long topic = admit(owner, "合成案例：收到陌生联络后，当事人通过官方渠道核实身份。", "合成来源");
+        String base = "/anti.scam/v1";
+        String adminExperiences = base + "/admin/community-experiences";
+        String demoCatalog = adminExperiences + "?topicId=" + topic;
+        String userCatalog = base + "/community-experiences?topicId=" + topic;
+        get(owner, demoCatalog, 401);
+        get(admin, userCatalog, 401);
+        assertTrue(get(owner, userCatalog, 200).isEmpty());
+
+        var admitted = get(admin, demoCatalog, 200).get(0);
+        String admittedId = admitted.path("id").asText();
+        assertTrue(admittedId.startsWith("admitted:"));
+        assertEquals(admitted, get(admin, adminExperiences + "/" + admittedId, 200));
+        String adminContent = base + "/admin/demo/content";
+        var scammer = get(admin, adminContent + "/scammer-profiles", 200).path("items").get(0);
+        var victim = get(admin, adminContent + "/victim-profiles", 200).path("items").get(0);
+        mockMvc.perform(request(HttpMethod.GET, adminContent + "/avatars/" + scammer.path("avatar").path("key").asText())
+                .session(admin.http)).andExpect(status().isOk());
+        get(admin, base + "/admin/simulations/reverse/catalog", 200);
+        String simulations = base + "/admin/simulations";
+        var request = mapper.createObjectNode().put("startRequestId", UUID.randomUUID().toString())
+                .put("scenarioId", admitted.path("scenarioId").asText())
+                .put("scammerProfileId", scammer.path("id").asText()).put("victimProfileId", victim.path("id").asText())
+                .put("communityExperienceId", admittedId).put("mode", "WATCH");
+        send(owner, HttpMethod.POST, base + "/simulations", request, 400);
+        var watch = send(admin, HttpMethod.POST, simulations, request, 201);
+        String watchPath = simulations + "/" + watch.path("sessionId").asText();
+        assertEquals(admitted.path("title"), watch.path("configuration").path("scenario").path("name"));
+        assertEquals("ADMIN_TEST", get(admin, watchPath, 200).path("intervention").path("interventionMode").asText());
+        get(owner, base + "/simulations/" + watch.path("sessionId").asText(), 404);
+        send(admin, HttpMethod.POST, watchPath + "/exit", Map.of("reason", "NAVIGATION"), 200);
+
+        confirmInitial(topic, owner, login("webvoterB"), login("webvoterC"));
+        var reviewed = get(admin, demoCatalog, 200);
+        assertEquals(1, reviewed.size());
+        assertEquals(get(owner, userCatalog, 200), reviewed);
+        get(admin, adminExperiences + "/" + admittedId, 404);
+        request.put("communityExperienceId", reviewed.get(0).path("id").asText()).put("mode", "REVERSE")
+                .put("stageRole", "虚构联络人").put("startRequestId", UUID.randomUUID().toString());
+        var reverse = send(admin, HttpMethod.POST, simulations, request, 201);
+        assertEquals(reviewed.get(0).path("title"), reverse.path("configuration").path("scenario").path("name"));
+        assertTrue(reverse.hasNonNull("reverse"));
+        assertEquals(reverse.path("sessionId"), get(admin, simulations + "/" + reverse.path("sessionId").asText(), 200).path("sessionId"));
+    }
+
+    @Test
     void aLegacyVotePublishesToTheExperienceCatalogAndAnExistingPublicationCanBeBackfilled() throws Exception {
         Session owner = login("webowner"), second = login("webvoterB"), third = login("webvoterC");
         Session reader = login("weboutsider");
@@ -349,6 +402,55 @@ class CommunityWebMySqlIT {
         assertEquals("REVERSE", item.path("modes").get(0).asText());
         assertTrue(item.path("title").asText().contains("冒充客服退款诈骗"));
         assertTrue(item.path("introduction").asText().contains("退款通知"));
+    }
+
+    @Test
+    void adminManagesOnlyApprovedCommunityModesAndBothCatalogsFindPartialTitles() throws Exception {
+        Session owner = login("webowner");
+        user("webadmin", "ADMIN");
+        Session admin = login("webadmin");
+        String title = "假冒中医专家推销保健品诈骗";
+        var body = submitBody("有人冒用专家身份推销保健品。接到推销后先通过官方渠道核实身份。", "合成案例材料")
+                .put("category", "保健品诈骗");
+        long topic = send(owner, HttpMethod.POST, "/anti.scam/v1/cases", body, 201).path("topicId").asLong();
+        checkExecutor.runOnce();
+        admissionScanner.runOnce();
+        confirmInitial(topic, owner, login("webvoterB"), login("webvoterC"));
+        jdbc.update("UPDATE community_case SET approved_title=?, approved_title_version_id=source_version_id WHERE topic_id=?", title, topic);
+
+        String managedPath = "/anti.scam/v1/admin/scenarios/community";
+        get(owner, managedPath, 401);
+        var managed = get(admin, managedPath, 200).get(0);
+        assertEquals(title, managed.path("title").asText());
+        assertEquals("[\"REVERSE\"]", managed.path("approvedModes").toString());
+        String modesPath = managedPath + "/" + managed.path("branchId").asText() + "/modes/";
+        send(admin, HttpMethod.PUT, modesPath + "WATCH", Map.of("enabled", true), 422);
+
+        String catalog = "/anti.scam/v1/community-experiences?topicId=" + topic;
+        String experienceId = get(owner, catalog, 200).get(0).path("id").asText();
+        assertTrue(send(admin, HttpMethod.PUT, modesPath + "REVERSE", Map.of("enabled", false), 200)
+                .path("enabledModes").isEmpty());
+        assertTrue(get(owner, catalog, 200).isEmpty());
+        get(owner, "/anti.scam/v1/community-experiences/" + experienceId, 404);
+        assertEquals("[\"REVERSE\"]", send(admin, HttpMethod.PUT, modesPath + "REVERSE", Map.of("enabled", true), 200)
+                .path("enabledModes").toString());
+        assertEquals(experienceId, get(owner, catalog, 200).get(0).path("id").asText());
+
+        for (String term : List.of("假冒中医", "中")) {
+            // MockMvc builds a URI template, so provide the literal keyword as a request parameter.
+            var userFeed = mockMvc.perform(request(HttpMethod.GET, "/anti.scam/v1/community/cases").session(owner.http)
+                    .param("search", term)).andExpect(status().isOk()).andReturn();
+            var userItems = mapper.readTree(userFeed.getResponse().getContentAsByteArray()).path("data").path("items");
+            assertTrue(hasTopic(userItems, topic));
+            var records = mockMvc.perform(request(HttpMethod.GET, "/anti.scam/v1/admin/community/records").session(admin.http)
+                    .param("section", "cases").param("search", term)).andExpect(status().isOk()).andReturn();
+            assertTrue(hasTopic(mapper.readTree(records.getResponse().getContentAsByteArray()).path("data"), topic));
+            var ranking = mockMvc.perform(request(HttpMethod.GET, "/anti.scam/v1/admin/community/ranking").session(admin.http)
+                    .param("search", term)).andExpect(status().isOk()).andReturn();
+            assertTrue(hasTopic(mapper.readTree(ranking.getResponse().getContentAsByteArray()).path("data").path("items"), topic));
+        }
+        assertEquals("[\"保健品诈骗\"]", get(owner, "/anti.scam/v1/community/case-types", 200).toString());
+        assertEquals("[\"保健品诈骗\"]", get(admin, "/anti.scam/v1/admin/community/case-types", 200).toString());
     }
 
     // ------------------------------------------------------------------ web acceptance

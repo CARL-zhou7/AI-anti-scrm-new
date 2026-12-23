@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/anti.scam/v1/community-experiences")
+@RequestMapping("/anti.scam/v1")
 public class CommunityExperienceController {
     private final CommunityExperienceService experiences;
 
@@ -17,13 +17,23 @@ public class CommunityExperienceController {
         this.experiences = experiences;
     }
 
-    @GetMapping
+    @GetMapping("/community-experiences")
     public ApiResponse<List<CommunityExperienceService.Experience>> catalog(@RequestParam(required = false) String topicId) {
         return ApiResponse.ok(experiences.catalog(topicId == null ? null : CommunityService.parseId(topicId)));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/community-experiences/{id}")
     public ApiResponse<CommunityExperienceService.Experience> get(@PathVariable String id) {
         return ApiResponse.ok(experiences.get(CommunityService.parseId(id)));
+    }
+
+    @GetMapping("/admin/community-experiences")
+    public ApiResponse<List<CommunityExperienceService.Experience>> demoCatalog(@RequestParam(required = false) String topicId) {
+        return ApiResponse.ok(experiences.demoCatalog(topicId == null ? null : CommunityService.parseId(topicId)));
+    }
+
+    @GetMapping("/admin/community-experiences/{id}")
+    public ApiResponse<CommunityExperienceService.Experience> getDemo(@PathVariable String id) {
+        return ApiResponse.ok(experiences.getDemo(id));
     }
 }

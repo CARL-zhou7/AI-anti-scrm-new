@@ -31,4 +31,21 @@ class ScriptedV13CompatibilityTest {
         assertTrue(v3.result().reason().contains("用户离开")); assertEquals(50,v3.fundsSummary().totalRewardedYuan());
         assertEquals(960,v3.fundsSummary().availableBalanceYuan());
     }
+
+    @Test void defaultWatchFixtureSupportsTheProgramVerdictAndReport() {
+        String previous = null;
+        for (int round = 1; round <= 15; round++) {
+            var victim = AgentOutputParser.victim(call(AgentRole.VICTIM, round, "default-v35", ""));
+            assertNotEquals(previous, victim.line());
+            previous = victim.line();
+        }
+        var finalRound = AgentOutputParser.narrator(call(AgentRole.NARRATOR, 15, "default-v35", ""));
+        assertNull(finalRound.candidateOutcome());
+        assertNull(finalRound.candidateReason());
+        String funds="\ntotalPaidYuan=0\ntotalRefundedYuan=0\ntotalRewardedYuan=0\nactualLossYuan=0"
+                +"\navailableBalanceYuan=960\ngeneralReserveRemainingYuan=1000\nemergencyReserveRemainingYuan=500";
+        var report = AgentOutputParser.reportV3(call(AgentRole.REPORT, 0, "default", "\"contentSchemaVersion\":3\n受害者胜：第15轮结束"+funds));
+        assertTrue(report.result().text().startsWith("受害者胜"));
+        assertEquals(0, report.fundsSummary().actualLossYuan());
+    }
 }

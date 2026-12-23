@@ -14,6 +14,7 @@ import { stagePortrait } from '../simulation/stagePortrait'
 import { createAudioTrack } from '../simulation/audioTrack'
 import { EventInbox } from '../simulation/eventInbox'
 import { PerformanceDirector } from '../simulation/performanceDirector'
+import { newChatUuid } from '../utils/chatUuid'
 import OpeningScene from '../components/simulation/OpeningScene.vue'
 import CharacterCards from '../components/simulation/CharacterCards.vue'
 import SimulationStage from '../components/simulation/SimulationStage.vue'
@@ -23,9 +24,11 @@ import TerminalNotice from '../components/simulation/TerminalNotice.vue'
 import ReverseTurnPanel from '../components/simulation/ReverseTurnPanel.vue'
 import MagicOrbPanel from '../components/simulation/MagicOrbPanel.vue'
 
-const LIVE_KEY = 'anti-scam.live-session'
 const route = useRoute(), router = useRouter()
 const auth = useAuthStore()
+const isAdmin = computed(() => auth.account?.role === 'ADMIN')
+const owner = auth.account ? `${auth.account.role}:${auth.account.id}` : null
+const liveKey = owner ? `anti-scam.live-session:${owner}` : null
 type Phase = 'loading' | 'ready' | 'starting' | 'running' | 'blocked'
 const phase = ref<Phase>('loading')
 const notice = ref(''), blockedAction = ref<'configuration' | 'home' | 'retry' | null>(null)
@@ -69,8 +72,10 @@ const pendingReverseReceipts = new Map<() => Promise<EffectResult>, { target: Re
 const ids = computed(() => {
   const q = route.query
   const pick = (k: string) => typeof q[k] === 'string' && /^[1-9][0-9]{0,19}$/.test(q[k] as string) ? q[k] as string : null
+  const experienceId = q.communityExperienceId
+  const admitted = isAdmin.value && typeof experienceId === 'string' && /^admitted:[1-9][0-9]{0,19}$/.test(experienceId)
   return { scenario: pick('scenarioId'), scammer: pick('scammerProfileId'), victim: pick('victimProfileId'),
-    communityExperience: pick('communityExperienceId') }
+    communityExperience: admitted ? experienceId : pick('communityExperienceId') }
 })
 const live = computed(() => phase.value === 'running' && status.value === 'RUNNING' && view.stage !== 'TERMINAL')
 const interrupted = computed(() => view.stage === 'TERMINAL' && view.terminal?.status === 'INTERRUPTED')
@@ -82,7 +87,7 @@ watch(settingsOpen, open => {
 }, { flush: 'post' })
 /** Administrators finish into the demo report route; ordinary users keep their personal report route. */
 function reportPath(id: string) {
-  return auth.account?.role === 'ADMIN' ? `/admin/demo/report/${id}` : `/simulations/${id}/report`
+  return isAdmin.value ? `/admin/demo/report/${id}` : `/simulations/${id}/report`
 }
 
 function block(text: string, action: typeof blockedAction.value) { phase.value = 'blocked'; notice.value = text; blockedAction.value = action }
@@ -91,10 +96,19 @@ function preloadPortraits(...profiles: (ScammerProfilePayload | VictimProfilePay
   return preloadImages(profiles.flatMap(profile => [profile.avatar.url, stagePortrait(profile) ?? profile.speakingAvatar.url]))
 }
 
+function stageProfile<T extends ScammerProfilePayload | VictimProfilePayload>(profile: T): T {
+  if (!isAdmin.value) return profile
+  return { ...profile, avatar: { ...profile.avatar, url: contentApi.avatarUrl(profile.avatar) },
+    speakingAvatar: { ...profile.speakingAvatar, url: contentApi.avatarUrl(profile.speakingAvatar) } }
+}
+
 async function load() {
   phase.value = 'loading'; notice.value = ''
   const { scenario, scammer, victim, communityExperience } = ids.value
-  if (!scenario || !scammer || !victim) { leaving = true; await router.replace('/configuration'); return }
+  if (!scenario || !scammer || !victim) { leaving = true; await router.replace(isAdmin.value ? '/admin/demo' : '/configuration'); return }
+  if (route.query.communityExperienceId !== undefined && !communityExperience) {
+    block('所选社区案例不可用，请返回重新选择', 'configuration'); return
+  }
   try {
     const [scenarios, s, v, experience] = await Promise.all([contentApi.listScenarios(), contentApi.getScammerProfile(scammer),
       contentApi.getVictimProfile(victim), communityExperience ? communityExperienceApi.get(communityExperience) : Promise.resolve(undefined)])
@@ -104,8 +118,8 @@ async function load() {
       block('这条社区案例暂时无法观看，请返回重新选择', 'configuration'); return
     }
     preview.value = { scenario: experience ? { ...sc, name: experience.title, description: experience.introduction, focus: '社区案例' } : sc,
-      scammer: s, victim: v }
-    await preloadPortraits(s, v).catch(() => { throw new Error('人物形象加载失败，请重试') })
+      scammer: stageProfile(s), victim: stageProfile(v) }
+    await preloadPortraits(preview.value.scammer, preview.value.victim).catch(() => { throw new Error('人物形象加载失败，请重试') })
     phase.value = 'ready'
   } catch (e) {
     if (e instanceof ApiError && e.code === 'EXPERIENCE_UNAVAILABLE') block(e.message, 'configuration')
@@ -119,7 +133,7 @@ async function start() {
   if (phase.value !== 'ready' || !preview.value) return
   phase.value = 'starting'
   // V1.4 has no business deadline, so no timing evidence is sent: the server uses the request arrival time.
-  pendingStart = { startRequestId: crypto.randomUUID(), scenarioId: preview.value.scenario.id, scammerProfileId: preview.value.scammer.id,
+  pendingStart = { startRequestId: newChatUuid(), scenarioId: preview.value.scenario.id, scammerProfileId: preview.value.scammer.id,
     victimProfileId: preview.value.victim.id,
     ...(ids.value.communityExperience ? { communityExperienceId: ids.value.communityExperience } : {}) }
   let state: SimulationState
@@ -133,8 +147,11 @@ async function start() {
     else { notice.value = message(e); phase.value = 'ready' }
     return
   }
+  if (stopped || !ownsStage()) return
   sessionId = state.sessionId
-  try { sessionStorage.setItem(LIVE_KEY, sessionId) } catch { /* storage unavailable: refresh is still caught server-side */ }
+  if (liveKey) {
+    try { sessionStorage.setItem(liveKey, sessionId) } catch { /* storage unavailable: refresh is still caught server-side */ }
+  }
   enterStage(state)
 }
 
@@ -144,7 +161,8 @@ function enterStage(state: SimulationState) {
     reverseState.value = state
     synchronizeReverseClock(state)
   }
-  configuration.value = state.configuration
+  const c = state.configuration
+  configuration.value = { ...c, scammer: stageProfile(c.scammer), victim: stageProfile(c.victim) }
   intervention.value = state.intervention ?? null
   status.value = state.status
   director = new PerformanceDirector({
@@ -167,9 +185,8 @@ function enterStage(state: SimulationState) {
     onState: s => { status.value = s.status; inbox.observe(s.stateVersion); intervention.value = s.intervention ?? null },
   }, view)
   phase.value = 'running'
-  const c = state.configuration
   // Snapshot portraits may differ from the preloaded ones (edited meanwhile): load them now; the clock is already running.
-  void preloadPortraits(c.scammer, c.victim)
+  void preloadPortraits(configuration.value.scammer, configuration.value.victim)
     .catch(() => director?.openingFailed('AVATAR_LOAD_FAILED'))
   if (reverseId && state.paused) { settingsOpen.value = true; director.freeze() }
   director.begin(state, !!reverseId)
@@ -406,19 +423,24 @@ function sceneDone() { director?.sceneDone() }
 function avatarFailed() { director?.openingFailed('AVATAR_LOAD_FAILED') }
 function toggleMute() { director?.setMuted(!view.muted) }
 
-function clearLive() { if (reverseId) return; try { sessionStorage.removeItem(LIVE_KEY) } catch { /* ignore */ } }
+function clearLive() { if (reverseId || !liveKey) return; try { sessionStorage.removeItem(liveKey) } catch { /* ignore */ } }
 
-function onPageHide() { if (!reverseId && live.value && sessionId) simulationApi.exitKeepalive(sessionId, 'CLOSE') }
+function ownsStage() { return !!auth.account && `${auth.account.role}:${auth.account.id}` === owner }
+
+function onPageHide() { if (ownsStage() && !reverseId && live.value && sessionId) simulationApi.exitKeepalive(sessionId, 'CLOSE') }
 
 /** A marker left by this tab means the page was refreshed mid-run: exit it, never resume the performance. */
 async function handleRefresh(): Promise<boolean> {
+  if (!liveKey) return false
   let marked: string | null = null
-  try { marked = sessionStorage.getItem(LIVE_KEY) } catch { /* ignore */ }
+  try { marked = sessionStorage.getItem(liveKey) } catch { /* ignore */ }
   if (!marked) return false
   clearLive()
   try {
     let state = await simulationApi.state(marked)
+    if (stopped || !ownsStage()) return true
     if (state.status === 'RUNNING') state = await simulationApi.exit(marked, 'REFRESH')
+    if (stopped || !ownsStage()) return true
     if (state.status === 'FINISHED') { leaving = true; await router.replace(reportPath(marked)); return true }
     configuration.value = state.configuration
     view.terminal = state; view.stage = 'TERMINAL'; phase.value = 'running'
@@ -427,7 +449,7 @@ async function handleRefresh(): Promise<boolean> {
 }
 
 onBeforeRouteLeave(async () => {
-  if (reverseId || leaving || !live.value) return true
+  if (!ownsStage() || reverseId || leaving || !live.value) return true
   if (!window.confirm('离开将中断本次演绎，确定离开吗？')) return false
   try { await simulationApi.exit(sessionId, 'NAVIGATION') } catch { /* server converges on its own */ }
   clearLive()
@@ -484,8 +506,8 @@ onBeforeUnmount(() => {
         </button>
         <p v-if="phase === 'ready' && !reverseId" class="gate-help">先介绍情景与人物，第一轮自动演绎。从第二轮起，点击解说框任意位置继续；点击紫色魔法球可修改待确认台词，或按方向重新生成话术和动作。</p>
         <button v-if="blockedAction === 'retry'" class="start ghost" @click="reverseId ? loadReverse() : load()">重新加载</button>
-        <RouterLink v-else-if="blockedAction === 'configuration'" class="start ghost" :to="reverseId ? '/configuration/reverse' : '/configuration/watch'">返回重新选择</RouterLink>
-        <RouterLink v-else-if="blockedAction === 'home'" class="start ghost" to="/home">返回首页</RouterLink>
+        <RouterLink v-else-if="blockedAction === 'configuration'" class="start ghost" :to="isAdmin ? '/admin/demo' : reverseId ? '/configuration/reverse' : '/configuration/watch'">返回重新选择</RouterLink>
+        <RouterLink v-else-if="blockedAction === 'home'" class="start ghost" :to="isAdmin ? '/admin' : '/home'">返回首页</RouterLink>
       </section>
 
       <template v-else-if="configuration">
@@ -524,7 +546,7 @@ onBeforeUnmount(() => {
           @toggle-mute="toggleMute" @resume="resume" @exit="exitRun" />
       </Transition>
       <Transition name="stage-dialog">
-        <TerminalNotice v-if="view.stage === 'TERMINAL' && view.terminal?.status === 'INTERRUPTED'" :code="view.terminal.interruption?.code" :message="view.terminal.interruption?.message ?? '本次演绎已中断'" :report-session-id="view.terminal.report ? view.terminal.sessionId : undefined" :reverse="!!reverseId" :winner="view.terminal.winner ?? null" :final-trust-score="view.terminal.finalTrustScore ?? null" />
+        <TerminalNotice v-if="view.stage === 'TERMINAL' && view.terminal?.status === 'INTERRUPTED'" :code="view.terminal.interruption?.code" :message="view.terminal.interruption?.message ?? '本次演绎已中断'" :report-session-id="view.terminal.report ? view.terminal.sessionId : undefined" :admin="isAdmin" :reverse="!!reverseId" :winner="view.terminal.winner ?? null" :final-trust-score="view.terminal.finalTrustScore ?? null" />
       </Transition>
     </main>
   </div>

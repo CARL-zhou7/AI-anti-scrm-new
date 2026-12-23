@@ -55,8 +55,8 @@ async function at(path: string) {
 beforeEach(() => localStorage.clear())
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('submits a private text case, sends the amount tri-state and keeps the same request key after failure', async () => {
-  vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-4000-8000-000000000001' })
+it('submits a private text case without randomUUID and keeps the request key after failure', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) })
   const create = vi.spyOn(casesApi, 'create')
     .mockRejectedValueOnce(new ApiError(0, 'NETWORK_ERROR', '网络连接失败，请检查连接后重试'))
     .mockResolvedValueOnce({ topicId: '42', versionId: '23', reviewVerdict: 'PENDING', completenessStatus: 'QUEUED' })
@@ -72,7 +72,7 @@ it('submits a private text case, sends the amount tri-state and keeps the same r
   expect(view.get('[data-testid="case-error"]').text()).toContain('网络连接失败')
   expect(create.mock.calls[0][0]).toMatchObject({
     category: '刷单返利诈骗', text: '合成投稿正文', reportedAmountYuan: 0,
-    sources: [{ type: 'TESTIMONY', quote: '合成摘录' }], requestKey: '00000000-0000-4000-8000-000000000001',
+    sources: [{ type: 'TESTIMONY', quote: '合成摘录' }], requestKey: 'ffffffff-ffff-4fff-bfff-ffffffffffff',
   })
   await view.get('form').trigger('submit')
   await flushPromises()

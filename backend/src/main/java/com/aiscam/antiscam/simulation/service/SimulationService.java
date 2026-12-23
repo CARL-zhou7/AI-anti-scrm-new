@@ -80,9 +80,6 @@ public class SimulationService {
         long victim = id("victimProfileId", req.victimProfileId());
         // V1.4 does not require timing evidence; a missing one means the arrival time is the start time.
         String requestId = req.startRequestId().toLowerCase();
-        if (role != UserRole.USER && (req.selectedMode() == SimulationMode.REVERSE || req.communityExperienceId() != null)) {
-            throw ApiException.notFound();
-        }
         String stageRole = null;
         if (req.stageRole() != null) {
             if (req.selectedMode() != SimulationMode.REVERSE)

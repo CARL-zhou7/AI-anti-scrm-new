@@ -10,7 +10,6 @@ export const authApi = {
     const account = await http.post<Account>('/auth/login', body)
     loginRole.set(account.role)
     csrf.clear()
-    await csrf.ensure()
     return account
   },
   logout: () => http.post<LogoutResult>('/auth/logout'),

@@ -143,17 +143,18 @@ async function historyFlow(users, admin) {
 
 async function s01(user) {
   const run = await user.simulate({ scammer: '1', victim: '1' })
+  const rounds = REPORT_ONLY ? 15 : 5
   assert.equal(run.final.status, 'FINISHED')
-  assert.equal(run.final.outcome.code, 'NOT_DEFRAUDED')
-  assert.equal(run.final.currentRoundNo, 5)
+  assert.equal(run.final.outcome.code, REPORT_ONLY ? 'VICTIM_WIN' : 'NOT_DEFRAUDED')
+  assert.equal(run.final.currentRoundNo, rounds)
   assert.ok(['PENDING', 'RUNNING', 'SUCCEEDED'].includes(run.final.report.status))
   const types = run.events.map(e => e.type)
   assert.equal(types[0], 'session.state')
   assert.ok(types.indexOf('session.finished') < types.lastIndexOf('round.reading'), 'finished must precede the last round.reading')
-  assert.equal(types.filter(t => t === 'message.saved').length, 10)
-  assert.equal(types.filter(t => t === 'analysis.saved').length, 5)
+  assert.equal(types.filter(t => t === 'message.saved').length, rounds * 2)
+  assert.equal(types.filter(t => t === 'analysis.saved').length, rounds)
   assert.ok(!run.raw.includes('INTERNAL-NOTE-SECRET'), 'internal note leaked to a user response or frame')
-  assert.equal(sql(`SELECT COUNT(*) FROM simulation_message m JOIN simulation_round r ON r.id=m.round_id WHERE r.session_id=${run.id}`), '10')
+  assert.equal(sql(`SELECT COUNT(*) FROM simulation_message m JOIN simulation_round r ON r.id=m.round_id WHERE r.session_id=${run.id}`), String(rounds * 2))
   await waitForReport(user, run.id)
   assert.equal(sql(`SELECT CONCAT(status,'/',attempt_no,'/',JSON_TYPE(content_json)) FROM simulation_report WHERE session_id=${run.id}`), 'SUCCEEDED/1/OBJECT')
   assert.ok(run.audioChecked, 'audio endpoint was never exercised')
@@ -173,8 +174,10 @@ async function waitForReport(user, id) {
 async function reportFlow(user, other, admin) {
   const run = await s01(user), path = `/simulations/${run.id}/report`
   const view = (await user.call('GET', path)).data
-  assert.deepEqual(Object.keys(view.content).sort(), ['summary', 'roundAnalyses', 'speechAnalysis', 'victimBehaviorAnalysis', 'outcomeAnalysis'].sort())
-  assert.deepEqual(view.content.roundAnalyses.map(r => r.roundNo), [1, 2, 3, 4, 5])
+  assert.equal(view.content.contentSchemaVersion, 4)
+  assert.match(view.content.result.text, /受害者胜/)
+  assert.ok(Number.isInteger(view.content.finalTrustScore))
+  assert.equal(view.content.fundsSummary.actualLossYuan, 0)
   const scores = sql(`SELECT CONCAT(round_no,':',risk_score) FROM simulation_round WHERE session_id=${run.id} AND risk_score IS NOT NULL ORDER BY round_no`)
   assert.equal(view.riskSeries.map(p => `${p.roundNo}:${p.score}`).join('\n'), scores.replaceAll('\r', ''))
   const snapshot = await fetch(`${BASE}/simulations/${run.id}/events`, { headers: { cookie: user.cookie }, signal: AbortSignal.timeout(10000) })
@@ -199,7 +202,10 @@ async function reportFlow(user, other, admin) {
   const foreign = await other.call('GET', path, undefined, 404)
   const missing = await other.call('GET', '/simulations/999999/report', undefined, 404)
   foreign.requestId = missing.requestId; assert.deepEqual(foreign, missing)
-  await admin.call('GET', path, undefined, 403)
+  assert.equal((await admin.call('GET', path, undefined, 401)).code, 'UNAUTHENTICATED')
+  const adminForeign = await admin.call('GET', '/admin' + path, undefined, 404)
+  adminForeign.requestId = missing.requestId
+  assert.deepEqual(adminForeign, missing)
   await new Client().call('GET', path, undefined, 401)
   const token = user.token; user.token = ''
   await user.call('POST', path + '/retry', undefined, 403); user.token = token
@@ -208,7 +214,7 @@ async function reportFlow(user, other, admin) {
   await other.call('POST', `/simulations/${id}/report/retry`, undefined, 409)
   await other.call('POST', `/simulations/${id}/exit`, { reason: 'NAVIGATION' })
   const interrupted = (await other.call('GET', `/simulations/${id}/report`)).data
-  assert.equal(interrupted.unavailableReason, 'SIMULATION_INTERRUPTED'); assert.equal(interrupted.report, null)
+  assert.equal(interrupted.unavailableReason, 'NO_DIALOGUE'); assert.equal(interrupted.report, null)
   await other.call('POST', `/simulations/${id}/report/retry`, undefined, 409)
   for (const raw of [user.raw, other.raw, admin.raw]) {
     assert.ok(!/content_json|task_token|INTERNAL-NOTE-SECRET|PASSWORD|[A-Z]:\\/i.test(raw), 'internal data leaked')

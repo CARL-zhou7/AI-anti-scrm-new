@@ -1,4 +1,4 @@
-import { http } from './http'
+import { apiUrl, http } from './http'
 import type { AvatarRef, Scenario, ScammerProfilePayload, VictimProfilePayload, ScammerPagePayload, VictimPagePayload } from './types'
 
 function query(params?: { cursor?: string; limit?: number }) {
@@ -14,5 +14,7 @@ export const contentApi = {
   listVictimProfiles: (params?: { cursor?: string; limit?: number }) => http.get<VictimPagePayload>('/victim-profiles' + query(params)),
   getScammerProfile: (id: string) => http.get<ScammerProfilePayload>('/scammer-profiles/' + encodeURIComponent(id)),
   getVictimProfile: (id: string) => http.get<VictimProfilePayload>('/victim-profiles/' + encodeURIComponent(id)),
-  avatarUrl: (avatar: AvatarRef) => avatar.url,
+  avatarUrl: (avatar: AvatarRef) => avatar.url.startsWith('/anti.scam/v1/avatars/')
+    ? apiUrl(avatar.url.slice('/anti.scam/v1'.length))
+    : avatar.url,
 }

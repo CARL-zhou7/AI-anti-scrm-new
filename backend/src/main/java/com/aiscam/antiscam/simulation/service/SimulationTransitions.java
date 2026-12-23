@@ -159,7 +159,8 @@ public class SimulationTransitions {
                 ? scenario.isReverseEnabled() : scenario.isWatchEnabled();
         if (scenario.isDeleted() || !scenarioEnabled) throw ApiException.scenarioUnavailable();
         var experience = req.communityExperienceId() == null ? null
-                : communityExperiences.forStart(req.communityExperienceId(), scenarioId, req.selectedMode());
+                : communityExperiences.forStart(req.communityExperienceId(), scenarioId, req.selectedMode(),
+                        interventionMode == InterventionMode.ADMIN_TEST);
         var scammer = scammers.shareLockById(scammerId).orElseThrow(ApiException::notFound);
         var victim = victims.shareLockById(victimId).orElseThrow(ApiException::notFound);
         if (!scammer.isEnabled() || !victim.isEnabled()) throw ApiException.profileUnavailable();

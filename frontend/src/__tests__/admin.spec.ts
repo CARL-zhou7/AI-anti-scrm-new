@@ -289,6 +289,29 @@ it('blocks an incomplete third scenario and sends a complete write without story
   wrapper.unmount()
 })
 
+it('finds a community scenario by one character and edits only the approved mode', async () => {
+  const row = { branchId: '7', topicId: '2', title: '假冒中医专家推销保健品诈骗', introduction: '合成案例',
+    approvedModes: ['REVERSE' as const], enabledModes: ['REVERSE' as const] }
+  vi.spyOn(adminApi, 'listScenarios').mockResolvedValue([])
+  vi.spyOn(adminApi, 'listCommunityScenarios').mockResolvedValue([row])
+  const update = vi.spyOn(adminApi, 'setCommunityScenarioMode').mockResolvedValue({ ...row, enabledModes: [] })
+  const wrapper = mount(AdminScenariosView)
+  await flushPromises()
+  await wrapper.get('input[type="search"]').setValue('不存在')
+  expect(wrapper.find('[data-testid="admin-community-scenario-row"]').exists()).toBe(false)
+  await wrapper.get('input[type="search"]').setValue('中')
+  const scenario = wrapper.get('[data-testid="admin-community-scenario-row"]')
+  expect(scenario.text()).toContain(row.title)
+  await scenario.get('button').trigger('click')
+  const options = wrapper.get('[aria-labelledby="community-mode-editor"]').findAll('input[type="checkbox"]')
+  expect(options).toHaveLength(1)
+  await options[0].setValue(false)
+  await flushPromises()
+  expect(update).toHaveBeenCalledExactlyOnceWith('7', 'REVERSE', false)
+  expect(scenario.text()).toContain('AI 反向演绎已停用')
+  wrapper.unmount()
+})
+
 it('keeps unsaved scenario text on conflict until explicit reload', async () => {
   const row = { id: '1', code: 'TASK_REBATE' as const, name: '原名称', description: '简介', focus: '青年', version: 0, createdAt: '2026-10-17T00:00:00.000Z', updatedAt: '2026-10-17T00:00:00.000Z', watchEnabled: true, reverseEnabled: true }
   const list = vi.spyOn(adminApi, 'listScenarios').mockResolvedValue([row])

@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import {
   adminCommunityApi, communityApi,
   contributionProgressText,
-  type CommunityCase, type CommunityDetail, type ContributionDetailView, type PendingContributionView, type RankView, type ReviewView,
+  type AdminCommunityEntry, type CommunityCase, type CommunityDetail, type ContributionDetailView, type PendingContributionView, type RankView, type ReviewView,
 } from '../api/community'
 import { useAuthStore } from '../stores/auth'
 import { communityExperienceApi } from '../api/communityExperience'
@@ -68,7 +68,7 @@ function rankRow(overrides: Partial<RankView> = {}): RankView {
 function pendingRow(overrides: Partial<PendingContributionView> = {}): PendingContributionView {
   return {
     contributionId: '77', topicId: '42', versionId: '23', authorId: '7', status: 'QUEUED',
-    authorName: '合成志愿者甲', category: 'TASK_REBATE', caseText: '原案例：对方先承诺小额返利。',
+    authorName: '合成志愿者甲', category: 'TASK_REBATE', caseTitle: '刷单返利诈骗', caseText: '原案例：对方先承诺小额返利。',
     text: '补充事实：第三次任务开始要求垫付保证金。\n请核对付款顺序。',
     sources: [{ id: '1', type: 'TESTIMONY', quote: '合成依据：第三次付款记录。' }], sourceCommentId: null,
     errorCode: 'INVALID_MODEL_OUTPUT', retryable: true, createdAt: '2025-12-31T08:00:00Z',
@@ -348,7 +348,7 @@ it('hides the news block when the admitted version has no public news link, with
 })
 
 it('posts newest-first comments, loads older pages, and forwards only the author own comment into a suggestion', async () => {
-  vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-4000-8000-000000000002' })
+  vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) })
   vi.spyOn(communityApi, 'get').mockResolvedValue(sampleDetail)
   const comments = vi.spyOn(communityApi, 'comments')
     .mockResolvedValueOnce({ items: [
@@ -414,7 +414,7 @@ it('posts newest-first comments, loads older pages, and forwards only the author
   await flushPromises()
   expect(contribute).toHaveBeenCalledWith('42', {
     baseVersionId: '23', text: '补充说明：合成更正', sourceRefs: [], sourceCommentId: '7',
-    requestKey: '00000000-0000-4000-8000-000000000002',
+    requestKey: 'ffffffff-ffff-4fff-bfff-ffffffffffff',
   })
   expect(view.get('[data-testid="community-contribution-status"]').text()).toContain('QUEUED')
 })
@@ -530,28 +530,81 @@ it('shows the admin weighted ranking and pending contributions with a retry acti
   expect(table).toContain('采纳补充')
   expect(table).toContain('点赞(不计分)')
   expect(table).toContain('总分')
-  expect(table).toContain('#1')
+  const firstRow = view.findAll('[data-testid="admin-community-row"]')[0]
+  expect(firstRow.findAll('span')[0].text()).toBe('1')
+  expect(firstRow.findAll('span')[1].text()).toBe('刷单返利诈骗(#42)')
   expect(table).toContain('87.00')
   expect(view.get('[data-testid="admin-ranking-note"]').text()).toContain('45%')
 
   const pendingTable = view.get('[data-testid="admin-pending-table"]').text()
-  expect(pendingTable).toContain('#77')
+  expect(pendingTable).toContain('补充建议 77')
+  expect(pendingTable).toContain('刷单返利诈骗(#42)')
   expect(view.get('[data-testid="admin-pending-status"]').text()).toBe('待重新归并')
-  expect(view.get('[data-testid="admin-pending-author"]').text()).toBe('合成志愿者甲（ID 7）')
+  expect(view.get('[data-testid="admin-pending-author"]').text()).toBe('合成志愿者甲（编号 7）')
   expect(view.get('[data-testid="admin-pending-case-text"]').text()).toBe('原案例：对方先承诺小额返利。')
   expect(view.get('[data-testid="admin-pending-text"]').text()).toBe(pendingRow().text)
   expect(view.get('[data-testid="admin-pending-sources"]').text()).toContain('第三次付款记录')
   expect(view.get('[data-testid="admin-pending-reason"]').text()).toContain('候选未通过系统校验')
   expect(pendingTable).toContain('提交时间')
   expect(pendingTable).toContain('2025/12/31')
-  expect(pendingTable).toContain('INVALID_MODEL_OUTPUT')
-  expect(view.get('.pending-diagnostics').attributes('open')).toBeUndefined()
+  expect(pendingTable).not.toContain('INVALID_MODEL_OUTPUT')
+  expect(pendingTable).not.toContain('查看技术信息')
+  expect(pendingTable).not.toContain('基础版本')
 
   await view.get('[data-testid="admin-pending-retry"]').trigger('click')
   await flushPromises()
   expect(retry).toHaveBeenCalledWith('77')
   expect(pending).toHaveBeenCalledTimes(2)
   expect(view.get('[data-testid="admin-pending-note"]').text()).toContain('77')
+})
+
+it('shows admin records with friendly statuses and complete case names', async () => {
+  vi.spyOn(adminCommunityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
+  vi.spyOn(adminCommunityApi, 'pending').mockResolvedValue([])
+  const records = vi.spyOn(adminCommunityApi, 'records').mockImplementation(async section => {
+    const rows: Record<string, AdminCommunityEntry[]> = {
+      cases: [{ id: '42', topicId: '42', title: '虚假投资理财诈骗', caseTitle: '虚假投资理财诈骗', status: 'VISIBLE', detail: '案例正文', at: '2026-01-01T00:00:00Z' }],
+      proposals: [{ id: '11', topicId: '42', title: '提议 #11', caseTitle: '虚假投资理财诈骗', status: 'QUEUED', detail: '提交者：合成志愿者甲\n建议内容：补充事实', at: '2026-01-01T00:00:00Z' }],
+      reviews: [{ id: '9', topicId: '42', title: 'INITIAL · 80%', caseTitle: '虚假投资理财诈骗', status: 'PASSED', detail: '评议作用：通过后作为主分支的创作基础', at: '2026-01-01T00:00:00Z' }],
+      branches: [{ id: '5', topicId: '42', title: '主分支', caseTitle: '虚假投资理财诈骗', status: 'ACTIVE', detail: '分支说明：日常维护', at: '2026-01-01T00:00:00Z' }],
+    }
+    return rows[section] ?? []
+  })
+  const router = await at('/community')
+  const view = mount(AdminCommunityView, { global: { plugins: [signedIn('13'), router] } })
+  await flushPromises()
+  const open = async (label: string) => {
+    const button = view.findAll('button').find(item => item.text() === label)
+    expect(button).toBeTruthy()
+    await button!.trigger('click')
+    await flushPromises()
+  }
+
+  await open('案例管理')
+  expect(records).toHaveBeenLastCalledWith('cases', undefined)
+  expect(view.text()).toContain('虚假投资理财诈骗(#42)')
+  expect(view.text()).toContain('公开展示')
+  expect(view.text()).not.toContain('VISIBLE')
+  expect(view.text()).not.toContain('案例 #42')
+
+  await open('修改提议')
+  expect(view.text()).toContain('修改提议 11')
+  expect(view.text()).toContain('排队处理中')
+  expect(view.text()).not.toContain('提议 #11')
+  expect(view.text()).not.toContain('QUEUED')
+  expect(view.text()).toContain('虚假投资理财诈骗(#42)')
+
+  await open('评议记录')
+  expect(view.text()).toContain('初始确认（通过门槛 80%）')
+  expect(view.text()).toContain('已通过')
+  expect(view.text()).not.toContain('INITIAL')
+  expect(view.text()).not.toContain('PASSED')
+
+  await open('分支管理')
+  expect(view.text()).toContain('主分支')
+  expect(view.text()).toContain('使用中')
+  expect(view.text()).not.toContain('ACTIVE')
+  expect(view.text()).toContain('虚假投资理财诈骗(#42)')
 })
 
 it('explains why a suggestion without a retryable job needs review and keeps submitted text as plain text', async () => {
@@ -572,7 +625,7 @@ it('explains why a suggestion without a retryable job needs review and keeps sub
   expect(rows[0].text()).toContain('未引用案例中的来源材料')
   expect(rows[1].get('[data-testid="admin-pending-text"]').text()).toBe('<script>合成脚本</script>')
   expect(rows[1].find('script').exists()).toBe(false)
-  expect(rows[1].text()).toContain('讨论 #21')
+  expect(rows[1].text()).toContain('讨论 21')
   expect(retry).not.toHaveBeenCalled()
 })
 
@@ -584,7 +637,7 @@ it('keeps an older pending response readable while new detail fields are unavail
   const router = await at('/community')
   const view = mount(AdminCommunityView, { global: { plugins: [signedIn('13'), router] } })
   await flushPromises()
-  expect(view.get('[data-testid="admin-pending-author"]').text()).toContain('ID 7')
+  expect(view.get('[data-testid="admin-pending-author"]').text()).toContain('编号 7')
   expect(view.get('[data-testid="admin-pending-text"]').text()).toBe('建议正文暂未载入。')
   expect(view.get('[data-testid="admin-pending-status"]').text()).toBe('详情待加载')
   expect(view.get('[data-testid="admin-pending-unavailable"]').text()).not.toContain('没有可重试的归并任务')
@@ -640,18 +693,17 @@ it.each([
   expect(view.findAll('[data-testid="community-item"]')).toHaveLength(cases.length)
 })
 
-it('discovers types across pages, saves up to 15 shortcuts, and keeps other types selectable', async () => {
-  const discovered = Array.from({ length: 100 }, (_, index) => ({
-    ...sampleCase, topicId: String(index + 100), category: `合成类型 ${index + 1}`,
-  }))
-  const list = vi.spyOn(communityApi, 'list').mockImplementation(async (_type, cursor, _search, _filter, limit) => {
-    if (!limit) return { items: [sampleCase] }
-    return cursor ? { items: discovered.slice(50) } : { items: discovered.slice(0, 50), nextCursor: 'types-page-2' }
-  })
+it('loads available case types, saves up to 15 shortcuts, and keeps other types selectable', async () => {
+  const discoveredTypes = Array.from({ length: 100 }, (_, index) => `合成类型 ${index + 1}`)
+  const caseTypes = vi.spyOn(communityApi, 'caseTypes').mockResolvedValue([
+    '刷单返利诈骗', '虚假投资理财诈骗', '冒充亲友借款诈骗', '冒充公检法诈骗', ...discoveredTypes,
+  ])
+  const list = vi.spyOn(communityApi, 'list').mockResolvedValue({ items: [sampleCase] })
   vi.spyOn(communityApi, 'ranking').mockResolvedValue({ items: [], asOf: '2026-01-01T00:00:00Z' })
   const router = await at('/community')
   const pinia = signedIn()
   const view = mount(CommunityView, { global: { plugins: [pinia, router] } })
+  await flushPromises()
   const dialog = view.get('dialog')
   dialog.element.showModal = vi.fn()
   dialog.element.close = vi.fn()
@@ -659,7 +711,7 @@ it('discovers types across pages, saves up to 15 shortcuts, and keeps other type
 
   await action('自定义').trigger('click')
   await flushPromises()
-  expect(list).toHaveBeenCalledWith(undefined, 'types-page-2', undefined, 'ALL', 100)
+  expect(caseTypes).toHaveBeenCalledTimes(1)
   const boxes = dialog.findAll('input[type="checkbox"]')
   expect(boxes).toHaveLength(104)
   for (const box of boxes.slice(4, 15)) await box.setValue(true)
@@ -678,6 +730,7 @@ it('discovers types across pages, saves up to 15 shortcuts, and keeps other type
   view.unmount()
 
   const reloaded = mount(CommunityView, { global: { plugins: [pinia, router] } })
+  await flushPromises()
   expect(reloaded.get('[data-testid="community-type-scroll"]').findAll('button')).toHaveLength(16)
   reloaded.unmount()
 })

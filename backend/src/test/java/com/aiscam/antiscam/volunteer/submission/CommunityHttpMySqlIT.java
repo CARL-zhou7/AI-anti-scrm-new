@@ -40,10 +40,12 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -56,13 +58,14 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * Real HTTP acceptance: a random-port Tomcat serves the actual REST contract; each synthetic account keeps its own
  * cookie jar and CSRF token, exactly like the browser client. The external model boundary is replaced by a fake.
  */
+@Testcontainers // Keep MySQL alive until the Spring context closes.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.simulation.llm.provider=scripted", "app.simulation.tts.provider=silent",
         "app.security.session-cookie-secure=false", "app.v4.case-check.worker-enabled=false",
         "app.v4.community.worker-enabled=false", "app.v4.transcription.worker-enabled=false",
         "app.v4.case-check.retry-backoff-seconds=1", "app.v4.community.merge-backoff-seconds=0"})
 @ActiveProfiles("test")
-@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CommunityHttpMySqlIT {
     private static final String PASSWORD = "Synthetic!2026";
     private static final Instant BASE = Instant.parse("2026-03-01T00:00:00Z");
@@ -115,15 +118,26 @@ class CommunityHttpMySqlIT {
     @BeforeEach
     void seed() {
         CLOCK.set(BASE);
-        jdbc.execute("SET FOREIGN_KEY_CHECKS=0");
-        for (String table : new String[]{"community_review_notice", "community_case_publication", "community_review_context",
-                "community_contribution_assessment", "review_decision", "review_vote", "review_item", "material_proposal",
-                "community_contribution", "community_comment", "community_like", "community_case", "case_check",
-                "case_evidence", "case_version", "case_topic", "voice_transcript", "admin_issue", "domain_job",
-                "command_receipt", "audit_event", "volunteer_membership", "sys_user"}) {
-            jdbc.update("DELETE FROM " + table);
-        }
-        jdbc.execute("SET FOREIGN_KEY_CHECKS=1");
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.execute("SET FOREIGN_KEY_CHECKS=0");
+                try {
+                    for (String table : new String[]{"community_review_notice", "community_case_publication",
+                            "community_review_context", "community_proposal_relation", "proposal_contribution",
+                            "community_review_binding", "community_contribution_context", "community_revision",
+                            "community_branch", "community_contribution_assessment", "review_decision", "review_vote",
+                            "review_item", "material_proposal", "community_contribution", "community_comment",
+                            "community_like", "community_case", "case_check", "case_evidence", "case_version",
+                            "case_topic", "voice_transcript", "admin_issue", "domain_job", "command_receipt",
+                            "audit_event", "volunteer_membership", "sys_user"}) {
+                        statement.executeUpdate("DELETE FROM " + table);
+                    }
+                } finally {
+                    statement.execute("SET FOREIGN_KEY_CHECKS=1");
+                }
+            }
+            return null;
+        });
         for (String username : new String[]{"httpowner", "httpvoterB", "httpvoterC", "httpvoterD"}) {
             long id = user(username, "USER");
             jdbc.update("INSERT INTO volunteer_membership(user_id,status,row_version,changed_by,changed_at,"
@@ -175,8 +189,24 @@ class CommunityHttpMySqlIT {
         assertFalse(voterB.send("DELETE", "/cases/" + topicId + "/like", null, 200)
                 .path("active").asBoolean());
 
+        Session voterC = login("httpvoterC");
+        Session voterD = login("httpvoterD");
+        String reviewsPath = "/cases/" + topicId + "/reviews";
+        long initialReview = openReview(owner.get(reviewsPath, 200).path("items"), "FACT", "INITIAL");
+        Map<String, Object> initialVote = Map.of("frozenHash", frozenHash(initialReview), "position", "FOR");
+        for (Session voter : List.of(voterB, voterC, voterD)) {
+            voter.send("PUT", "/reviews/" + initialReview + "/vote", initialVote, 200);
+        }
+        CLOCK.advance(Duration.ofHours(24).plusSeconds(1));
+        assertEquals(1, expiryScanner.runOnce());
+        JsonNode initial = owner.get("/reviews/" + initialReview, 200);
+        assertEquals("PASSED", initial.path("status").asText());
+        assertEquals("APPLIED", initial.path("applicationStatus").asText());
+
         String sourceId = community.path("sources").get(0).path("id").asText();
         Map<String, Object> contribution = Map.of("baseVersionId", Long.toString(versionId),
+                "branchId", initial.path("branchId").asText(), "baseRevisionId", initial.path("resultRevisionId").asText(),
+                "intent", "AMEND",
                 "text", "补充事实：对方改用境外聊天软件继续联系。", "sourceRefs", List.of(sourceId),
                 "requestKey", UUID.randomUUID().toString());
         long contributionId = Long.parseLong(voterB.send("POST",
@@ -184,21 +214,24 @@ class CommunityHttpMySqlIT {
         assertEquals(contributionId, Long.parseLong(voterB.send("POST",
                 "/cases/" + topicId + "/contributions", contribution, 202).path("contributionId").asText()));
         assertEquals(1, count("SELECT COUNT(*) FROM community_contribution WHERE topic_id=?", topicId));
-        mergeExecutor.runOnce();
+        assertEquals(1, mergeExecutor.runOnce());
+        JsonNode merged = voterB.get("/contributions/" + contributionId, 200);
+        assertEquals("SUCCEEDED", merged.path("status").asText(), merged::toString);
 
-        JsonNode reviews = voterB.get("/cases/" + topicId + "/reviews", 200).path("items");
-        long factReview = openReview(reviews, "FACT");
-        long adaptationReview = openReview(reviews, "ADAPTATION");
+        JsonNode reviews = voterB.get(reviewsPath, 200).path("items");
+        long factReview = openReview(reviews, "FACT", "AMEND");
+        long adaptationReview = openReview(reviews, "ADAPTATION", "AMEND");
         Map<String, Object> voteBody = Map.of("frozenHash", frozenHash(factReview), "position", "FOR");
         assertEquals("OPEN", voterB.send("PUT", "/reviews/" + factReview + "/vote", voteBody, 200)
                 .path("status").asText());
-        login("httpvoterC").send("PUT", "/reviews/" + factReview + "/vote", voteBody, 200);
-        login("httpvoterC").send("PUT", "/reviews/" + factReview + "/vote",
+        voterC.send("PUT", "/reviews/" + factReview + "/vote", voteBody, 200);
+        voterC.send("PUT", "/reviews/" + factReview + "/vote",
                 Map.of("frozenHash", "0".repeat(64), "position", "FOR"), 409);
         CLOCK.advance(Duration.ofHours(24).plusSeconds(1));
         assertEquals(0, expiryScanner.runOnce());
-        JsonNode settled = login("httpvoterD").send("PUT", "/reviews/" + factReview + "/vote", voteBody, 200);
+        JsonNode settled = voterD.send("PUT", "/reviews/" + factReview + "/vote", voteBody, 200);
         assertEquals("PASSED", settled.path("status").asText());
+        assertEquals("APPLIED", settled.path("applicationStatus").asText());
         assertEquals(1, count("SELECT COUNT(*) FROM review_decision WHERE review_id=?", factReview));
         assertEquals("OPEN", voterB.get("/reviews/" + adaptationReview, 200).path("status").asText());
 
@@ -218,7 +251,7 @@ class CommunityHttpMySqlIT {
         checkExecutor.runOnce();
         admissionScanner.runOnce();
         JsonNode reviews = owner.get("/cases/" + topicId + "/reviews", 200).path("items");
-        long factReview = openReview(reviews, "FACT");
+        long factReview = openReview(reviews, "FACT", "INITIAL");
         Map<String, Object> forVote = Map.of("frozenHash", frozenHash(factReview), "position", "FOR");
         Map<String, Object> against = Map.of("frozenHash", frozenHash(factReview), "position", "AGAINST");
         login("httpvoterB").send("PUT", "/reviews/" + factReview + "/vote", forVote, 200);
@@ -309,13 +342,14 @@ class CommunityHttpMySqlIT {
         return false;
     }
 
-    private long openReview(JsonNode items, String kind) {
+    private long openReview(JsonNode items, String kind, String action) {
         for (JsonNode item : items) {
-            if (kind.equals(item.path("kind").asText()) && "OPEN".equals(item.path("status").asText())) {
+            if (kind.equals(item.path("kind").asText()) && action.equals(item.path("action").asText())
+                    && "OPEN".equals(item.path("status").asText())) {
                 return Long.parseLong(item.path("reviewId").asText());
             }
         }
-        return -1;
+        throw new AssertionError("Missing open " + action + " review of kind " + kind);
     }
 
     private String frozenHash(long reviewId) {

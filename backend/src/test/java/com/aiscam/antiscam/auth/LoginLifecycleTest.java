@@ -47,6 +47,24 @@ class LoginLifecycleTest {
         assertEquals(1,hub.activeCount(2));
     }
 
+    @Test void finishedStreamsKeepReportSubscribersButReleaseDisconnectTracking() {
+        var now = Instant.parse("2026-10-27T00:00:00Z");
+        var hub = new SimulationEventHub(new ObjectMapper(), new SimulationProperties(), Clock.fixed(now, ZoneOffset.UTC));
+        var state = new SimulationEventHub.SimulationEvent("session.state", 3, 1, java.util.Map.of());
+        hub.trackDisconnects(3);
+        hub.subscribe(3, "before", state);
+        hub.onHttpSessionDestroyed(new HttpSessionDestroyedEvent(new MockHttpSession(null, "before")));
+        assertEquals(now, hub.lastDisconnectedAt(3));
+
+        hub.subscribe(3, "report", state);
+        hub.stopTrackingDisconnects(3);
+        assertNull(hub.lastDisconnectedAt(3));
+        assertEquals(1, hub.activeCount(3));
+        hub.onHttpSessionDestroyed(new HttpSessionDestroyedEvent(new MockHttpSession(null, "report")));
+        assertEquals(0, hub.activeCount(3));
+        assertNull(hub.lastDisconnectedAt(3));
+    }
+
     @Test void onlyUserLogoutInterruptsTheirSimulationAndFailuresDoNotBlockLogout() {
         var sessions = mock(SimulationSessionRepository.class);
         var transitions = mock(SimulationTransitions.class);

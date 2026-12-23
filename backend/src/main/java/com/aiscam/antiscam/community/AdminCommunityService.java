@@ -18,11 +18,16 @@ public class AdminCommunityService {
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public List<CommunityViews.AdminEntry> records(String section, int limit) {
+    public List<CommunityViews.AdminEntry> records(String section, String search, int limit) {
         if (!java.util.Set.of("cases", "proposals", "reviews", "branches").contains(section) || limit < 1 || limit > 100) {
             throw new ApiException(400, "INVALID_REQUEST", "请选择有效的管理分区和分页大小");
         }
-        return community.adminRecords(section, limit);
+        return community.adminRecords(section, CommunityService.searchTerm(search), limit);
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> caseTypes() {
+        return community.visibleCaseTypes();
     }
 
     @Transactional(readOnly = true)
@@ -36,7 +41,8 @@ public class AdminCommunityService {
                     && !"INPUT_UNSAFE_PENDING".equals(row.errorCode());
             return new CommunityViews.PendingContributionView(Long.toString(row.id()), Long.toString(row.topicId()),
                     Long.toString(row.baseVersionId()), Long.toString(row.authorId()), item.authorName(),
-                    item.category(), item.caseText() == null ? null : CommunityRedactor.display(item.caseText()),
+                    item.category(), item.caseTitle(),
+                    item.caseText() == null ? null : CommunityRedactor.display(item.caseText()),
                     CommunityRedactor.display(row.body()), sources,
                     row.sourceCommentId() == null ? null : Long.toString(row.sourceCommentId()),
                     row.status(), row.errorCode(), retryable, row.createdAt(), row.updatedAt(), community.processingNote(row.id()));

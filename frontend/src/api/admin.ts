@@ -1,10 +1,22 @@
 import { http } from './http'
+export type CommunityScenarioMode = 'WATCH' | 'REVERSE'
+export interface ManagedCommunityScenario {
+  branchId: string
+  topicId: string
+  title: string
+  introduction: string
+  approvedModes: CommunityScenarioMode[]
+  enabledModes: CommunityScenarioMode[]
+}
 import type { AdminScenario, AdminProfile, AvatarUpload, InterventionRecord, ProfileKind, ProfilePage, RuleDraft, SceneRulePage, SceneRuleUpdate, SceneRuleView, SceneRuleWrite, ScammerWrite, VictimWrite, TrustPolicy } from './types'
 
 export const adminApi = {
   getTrustPolicy: () => http.get<TrustPolicy>('/admin/trust-policy'),
   updateTrustPolicy: (body: Pick<TrustPolicy, 'thresholdAccept' | 'thresholdSmall' | 'thresholdLarge' | 'version'>) => http.put<TrustPolicy>('/admin/trust-policy', body),
   listScenarios: () => http.get<AdminScenario[]>('/admin/scenarios'),
+  listCommunityScenarios: () => http.get<ManagedCommunityScenario[]>('/admin/scenarios/community'),
+  setCommunityScenarioMode: (branchId: string, mode: CommunityScenarioMode, enabled: boolean) =>
+    http.put<ManagedCommunityScenario>(`/admin/scenarios/community/${encodeURIComponent(branchId)}/modes/${mode}`, { enabled }),
   updateScenario: (id: string, body: Pick<AdminScenario, 'name' | 'description' | 'version' | 'watchEnabled' | 'reverseEnabled'>) =>
     http.put<AdminScenario>('/admin/scenarios/' + encodeURIComponent(id), body),
   deleteScenario: (id: string, version: number) =>

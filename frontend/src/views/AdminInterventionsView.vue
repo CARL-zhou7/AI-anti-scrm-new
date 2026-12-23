@@ -33,7 +33,7 @@ function toggle(id: string) {
   selected.value = isSelected(id) ? selected.value.filter(value => value !== id) : [...selected.value, id]
   error.value = ''; success.value = ''
 }
-function selectScene(scene: string, items: InterventionRecord[]) {
+function selectScene(items: InterventionRecord[]) {
   const ids = items.map(item => item.interventionId)
   const all = ids.every(isSelected)
   selected.value = all ? selected.value.filter(id => !ids.includes(id)) : [...new Set([...selected.value, ...ids])]
@@ -107,7 +107,7 @@ onMounted(load)
         <span class="quiet-label">{{ group.items.length }} 条待入库</span>
       </div>
       <div class="admin-actions">
-        <button class="button button-light" :disabled="busy || loading" data-testid="intervention-select-all" @click="selectScene(group.scene, group.items)">
+        <button class="button button-light" :disabled="busy || loading" data-testid="intervention-select-all" @click="selectScene(group.items)">
           {{ group.items.every(item => isSelected(item.interventionId)) ? '取消全选' : '全选本场景' }}
         </button>
       </div>

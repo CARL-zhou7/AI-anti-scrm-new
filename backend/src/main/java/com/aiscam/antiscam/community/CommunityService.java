@@ -63,8 +63,8 @@ public class CommunityService {
     @Transactional(readOnly = true)
     public CommunityViews.CasePage list(Account account, String category, String search, String filter, String cursor, int limit) {
         long viewer = access.account(account, false, true);
+        search = searchTerm(search);
         if (limit < 1 || limit > 100 || category != null && !validCategory(category)
-                || search != null && search.length()>120
                 || !Set.of("ALL","LATEST","NEEDS_WORK","TO_VOTE","PARTICIPATED").contains(filter)) {
             throw new ApiException(400, "INVALID_REQUEST", "请检查分类和分页参数");
         }
@@ -84,6 +84,19 @@ public class CommunityService {
             next = cursors.encode(scope, account.id(), last.admittedAt().toEpochMilli() + ":" + last.id());
         }
         return new CommunityViews.CasePage(rows.stream().limit(limit).map(this::view).toList(), next);
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> caseTypes(Account account) {
+        access.account(account, false, true);
+        return community.visibleCaseTypes();
+    }
+
+    static String searchTerm(String search) {
+        if (search == null) return "";
+        String term = search.strip();
+        if (term.length() > 120) throw new ApiException(400, "INVALID_REQUEST", "关键词最多120个字符");
+        return term;
     }
 
     @Transactional(readOnly = true)

@@ -19,7 +19,8 @@ public final class CommunityViews {
 
     public record CardStats(String title, int participantCount, int commentCount, int proposalCount,
                             int branchCount, int adaptationCount, Instant updatedAt) {}
-    public record AdminEntry(String id, String topicId, String title, String status, String detail, Instant at) {}
+    public record AdminEntry(String id, String topicId, String title, String status, String detail, Instant at,
+                             String caseTitle) {}
 
     /** Community detail adds the case-home counters that the list payload does not need. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -73,8 +74,8 @@ public final class CommunityViews {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PendingContributionView(String contributionId, String topicId, String versionId, String authorId,
-                                          String authorName, String category, String caseText, String text,
-                                          List<Source> sources, String sourceCommentId, String status,
+                                          String authorName, String category, String caseTitle, String caseText,
+                                          String text, List<Source> sources, String sourceCommentId, String status,
                                           String errorCode, boolean retryable, Instant createdAt, Instant updatedAt,
                                           String processingNote) {}
 
@@ -86,7 +87,7 @@ public final class CommunityViews {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RankView(String topicId, int rank, String category, String score, int participantCount7d,
                            int commentCount7d, int adoptedSupplementCount7d, int likeCount7d,
-                           Instant lastDiscussionAt, Instant asOf) {}
+                           Instant lastDiscussionAt, Instant asOf, String title) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RankPage(List<RankView> items, String nextCursor, Instant asOf) {}

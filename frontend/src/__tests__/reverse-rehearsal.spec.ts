@@ -56,19 +56,23 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   sessionStorage.clear()
 })
 
 it('opens the original WATCH configuration from the start experience cards', async () => {
   await router.push('/configuration')
   const start = mount(RouterView, { global: { plugins: [router] } })
+  expect(start.get('h1').text()).toBe('经典案例和玩法')
+  expect(start.get('#community-experience-title').text()).toBe('真实案例体验')
   expect(start.get('[data-testid="experience-watch"]').attributes('href')).toBe('/configuration/watch')
   expect(start.get('[data-testid="experience-reverse"]').attributes('href')).toBe('/configuration/reverse')
   expect(router.resolve('/configuration/watch').matched[0]?.components?.default).toHaveProperty('__name', 'ConfigurationView')
   start.unmount()
 })
 
-it('keeps the original modes and carries a community case from its card into a new run', async () => {
+it('starts REVERSE from a community case when randomUUID is unavailable', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) })
   const experience = { id: '27', topicId: '38', scenarioId: '1', title: '兼职群里的回报承诺',
     introduction: '当事人收到了一条兼职邀请。', modes: ['WATCH', 'REVERSE'] as const }
   const result = { ...experience, modes: [...experience.modes] }
@@ -102,7 +106,10 @@ it('keeps the original modes and carries a community case from its card into a n
   await profiles.get('select').setValue('1')
   await profiles.trigger('submit')
   await flushPromises()
-  expect(begin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'REVERSE', scenarioId: '1', communityExperienceId: '27' }))
+  expect(begin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    mode: 'REVERSE', scenarioId: '1', communityExperienceId: '27',
+    startRequestId: 'ffffffff-ffff-4fff-bfff-ffffffffffff',
+  }))
   view.unmount()
 })
 

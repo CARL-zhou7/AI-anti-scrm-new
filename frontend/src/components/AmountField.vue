@@ -1,7 +1,7 @@
 <script setup lang="ts">
 export type AmountMode = 'UNKNOWN' | 'ZERO' | 'AMOUNT' | 'INHERIT' | 'CLEAR'
 
-const props = defineProps<{
+defineProps<{
   mode: AmountMode
   amount: string
   options: { value: AmountMode; label: string }[]

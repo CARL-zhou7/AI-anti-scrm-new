@@ -18,23 +18,55 @@ beforeEach(() => { csrf.clear(); loginRole.clear() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('phase 1 smoke', () => {
-  it('keeps the selected login role in this tab and refreshes csrf in the returned role', async () => {
+  it('keeps the selected login role in this tab and gets csrf for the first write in that role', async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(success({ token: 'user-token', headerName: 'X-CSRF-TOKEN' }))
       .mockResolvedValueOnce(success({ id: '102', username: 'admin', role: 'ADMIN' }))
-      .mockResolvedValueOnce(success({ token: 'admin-token', headerName: 'X-CSRF-TOKEN' }))
       .mockResolvedValueOnce(success({ id: '102', username: 'admin', role: 'ADMIN' }))
+      .mockResolvedValueOnce(success({ token: 'admin-token', headerName: 'X-CSRF-TOKEN' }))
       .mockResolvedValueOnce(success({ loggedOut: true }))
     vi.stubGlobal('fetch', fetcher)
     await authApi.login({ username: 'admin', password: '123456' })
     expect(loginRole.current()).toBe('ADMIN')
-    expect(fetcher.mock.calls[2][1].headers['X-Login-Role']).toBe('ADMIN')
+    expect(fetcher).toHaveBeenCalledTimes(2)
     await authApi.me()
     await authApi.logout()
+    expect(fetcher.mock.calls[2][1].headers['X-Login-Role']).toBe('ADMIN')
     expect(fetcher.mock.calls[3][1].headers['X-Login-Role']).toBe('ADMIN')
     expect(fetcher.mock.calls[4][1].headers['X-Login-Role']).toBe('ADMIN')
     expect(fetcher.mock.calls[4][1].headers['X-CSRF-TOKEN']).toBe('admin-token')
     expect(localStorage.getItem('login-role')).toBeNull()
+  })
+
+  it('keeps the successful login when the next csrf fetch fails', async () => {
+    const account = { id: '101', username: '用户', role: 'USER' }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(success({ token: 'guest' }))
+      .mockResolvedValueOnce(success(account))
+      .mockRejectedValueOnce(new Error('offline'))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(authApi.login({ username: '用户', password: 'abc123' })).resolves.toEqual(account)
+    await expect(http.post('/auth/logout')).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+    expect(loginRole.current()).toBe('USER')
+    expect(csrf.current()).toBeNull()
+  })
+
+  it('discards a token from the old login without clearing the new login request', async () => {
+    let oldResponse!: (value: Response) => void
+    let newResponse!: (value: Response) => void
+    const fetcher = vi.fn()
+      .mockReturnValueOnce(new Promise<Response>(resolve => { oldResponse = resolve }))
+      .mockReturnValueOnce(new Promise<Response>(resolve => { newResponse = resolve }))
+    vi.stubGlobal('fetch', fetcher)
+    const oldToken = expect(csrf.ensure()).rejects.toMatchObject({ code: 'SESSION_CHANGED' })
+    csrf.clear()
+    const current = csrf.ensure()
+    oldResponse(success({ token: 'old' }))
+    await oldToken
+    expect(csrf.ensure()).toBe(current)
+    newResponse(success({ token: 'new' }))
+    await expect(current).resolves.toBe('new')
+    expect(csrf.current()).toBe('new')
   })
 
   it('fetches one csrf for concurrent calls and refreshes it after login', async () => {

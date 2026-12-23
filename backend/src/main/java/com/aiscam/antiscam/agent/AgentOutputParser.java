@@ -406,14 +406,6 @@ public final class AgentOutputParser {
         }
     }
 
-    private static JsonNode object(String raw, Category c, Set<String> fields) {
-        JsonNode n;
-        try { n = MAPPER.readTree(raw); } catch (Exception e) { throw fail(c, "output is not JSON"); }
-        if (n == null || !n.isObject()) throw fail(c, "output must be a JSON object");
-        exactFields(n, fields, c);
-        return n;
-    }
-
     private static void exactFields(JsonNode n, Set<String> fields, Category c) {
         if (n == null || !n.isObject()) throw fail(c,"object expected");
         Set<String> names = new HashSet<>();

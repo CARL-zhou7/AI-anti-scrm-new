@@ -24,12 +24,13 @@ beforeEach(() => {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
   })
 })
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); localStorage.clear() })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); localStorage.clear() })
 
 const renderPanel = (video: VideoSummary | null = null, accountId = 'u1', eligible = true) =>
   mount(VideoPanel, { props: { video, sessionId: '1', accountId, eligible } })
 
 it('never generates automatically, never shares automatically, and shares only on an explicit click', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) })
   const generate = vi.spyOn(videoApi, 'generate').mockResolvedValue({ ...finished, renderStatus: 'QUEUED' })
   const view = vi.spyOn(videoApi, 'view').mockResolvedValueOnce(finished)
   const share = vi.spyOn(videoApi, 'share').mockResolvedValue({ shareId: 's1', url: '/anti.scam/v1/shared-videos/tok123' })
@@ -41,7 +42,7 @@ it('never generates automatically, never shares automatically, and shares only o
 
   await wrapper.get('[data-testid=video-generate]').trigger('click')
   await flushPromises()
-  expect(generate).toHaveBeenCalledTimes(1)
+  expect(generate).toHaveBeenCalledExactlyOnceWith('1', 'ffffffff-ffff-4fff-bfff-ffffffffffff')
   expect(wrapper.find('[data-testid=video-generating]').exists()).toBe(true)
 
   await vi.advanceTimersByTimeAsync(2000); await flushPromises()
@@ -53,7 +54,7 @@ it('never generates automatically, never shares automatically, and shares only o
   expect(wrapper.find('[data-testid=video-share-warning]').exists()).toBe(false)
 
   await wrapper.get('[data-testid=video-share]').trigger('click'); await flushPromises()
-  expect(share).toHaveBeenCalledTimes(1)
+  expect(share).toHaveBeenCalledExactlyOnceWith('7', 'ffffffff-ffff-4fff-bfff-ffffffffffff')
   const link = wrapper.get('[data-testid=video-share-link]')
   expect(link.attributes('href')).toContain('/share/tok123')
 
@@ -68,7 +69,7 @@ it('never generates automatically, never shares automatically, and shares only o
 
 it('waits for the share check after the user asks to share, then reveals the link', async () => {
   vi.spyOn(videoApi, 'generate').mockResolvedValue({ ...finished, renderStatus: 'QUEUED', shareCheck: 'PENDING' })
-  const view = vi.spyOn(videoApi, 'view')
+  vi.spyOn(videoApi, 'view')
     .mockResolvedValueOnce({ ...finished, shareCheck: 'PENDING' })
     .mockResolvedValueOnce(finished)
   const share = vi.spyOn(videoApi, 'share')

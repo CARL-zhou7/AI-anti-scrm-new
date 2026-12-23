@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.MySQLContainer;
@@ -14,8 +15,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest(properties = "MYSQL_APP_PASSWORD=test-only")
+// Extension teardown runs in reverse order, so Spring closes before MySQL stops.
 @Testcontainers
+@SpringBootTest(properties = "MYSQL_APP_PASSWORD=test-only")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class MySqlSmokeIT {
     @Container
     static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0.45")

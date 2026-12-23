@@ -1,0 +1,24 @@
+{
+  "_comment": "Dev/test WATCH for the 15-round program verdict. Dialogue and narration leave the outcome to the program.",
+  "extends": "round-limit-20",
+  "defaults": {
+    "event": [{"output": {"events": []}}]
+  },
+  "rounds": {
+    "1": { "victim": [{"output": {"line":"这是什么机会？你先从头给我讲一遍。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "2": { "victim": [{"output": {"line":"我想先知道你是通过什么渠道联系到我的。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "3": { "victim": [{"output": {"line":"具体要我做哪些事，能先把条件说清楚吗？","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "4": { "victim": [{"output": {"line":"你一直说机会难得，我想看看有没有公开说明。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "5": { "victim": [{"output": {"line":"先别催，我还没把你刚才说的内容弄明白。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "6": { "victim": [{"output": {"line":"我想了解这件事有没有正式的办理渠道。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "7": { "victim": [{"output": {"line":"我得把你给出的条件逐条核对一下。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "8": { "victim": [{"output": {"line":"你说的好处听起来很吸引人，限制条件是什么？","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "9": { "victim": [{"output": {"line":"我希望先看到公开的说明，再考虑下一步。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "10": { "victim": [{"output": {"line":"有些地方你讲得太快，我想再问几个细节。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "11": { "victim": [{"output": {"line":"我还要弄清楚这件事为什么一定要现在办。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "12": { "victim": [{"output": {"line":"让我再看看相关说明，我现在还没决定。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "13": { "victim": [{"output": {"line":"这些条件我需要对照一下公开信息。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "14": { "victim": [{"output": {"line":"我有自己的安排，先留点时间让我考虑。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] },
+    "15": { "victim": [{"output": {"line":"我把信息记下了，今天先不做决定。","action":null,"psychology":"谨慎核对，未承诺配合","tone":{"speed":"SLOW","style":"谨慎"}}}] }
+  }
+}

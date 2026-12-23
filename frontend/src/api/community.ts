@@ -75,6 +75,7 @@ export interface RankView {
   topicId: string
   rank: number
   category: Category
+  title?: string | null
   score: string
   participantCount7d: number
   commentCount7d: number
@@ -130,6 +131,7 @@ export interface PendingContributionView {
   authorId: string
   authorName: string
   category: Category
+  caseTitle?: string | null
   caseText: string | null
   text: string
   sources: CommunitySource[]
@@ -179,8 +181,11 @@ export interface CommunityProposal extends ContributionDetailView {
 }
 export interface VoteBody { frozenHash: string; position: Vote }
 export interface RankingQuery { category?: string; asOf?: string; cursor?: string; limit?: number }
-export interface AdminRankingQuery { category?: string; asOf?: string; limit?: number }
-export interface AdminCommunityEntry { id: string; topicId: string; title: string; status: string; detail: string; at: string }
+export interface AdminRankingQuery { category?: string; search?: string; asOf?: string; limit?: number }
+export interface AdminCommunityEntry {
+  id: string; topicId: string; title: string; status: string; detail: string; at: string
+  caseTitle?: string | null
+}
 
 function query(params: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams()
@@ -192,6 +197,7 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const communityApi = {
+  caseTypes: () => http.get<string[]>('/community/case-types'),
   notices: (before?: string) => http.get<{ items: CommunityNotice[]; nextBefore?: string | null }>(`/community/notices${query({ before })}`),
   readNotice: (id: string) => http.put<void>(`/community/notices/${id}/read`, {}),
   outcomeGroups: () => http.get<CommunityOutcomeGroup[]>('/community/outcome-groups'),
@@ -239,15 +245,16 @@ export const communityApi = {
 
 /** 管理后台：同一个加权热榜口径 + 待归并补充的重新提交。 */
 export const adminCommunityApi = {
+  caseTypes: () => http.get<string[]>('/admin/community/case-types'),
   invalidateVote: (reviewId: string, voterId: string, reason: string) =>
     http.post<void>(`/admin/community/reviews/${reviewId}/votes/${voterId}/invalidate`, { reason }),
-  records: (section: 'cases' | 'proposals' | 'reviews' | 'branches') =>
-    http.get<AdminCommunityEntry[]>(`/admin/community/records${query({ section })}`),
+  records: (section: 'cases' | 'proposals' | 'reviews' | 'branches', search?: string) =>
+    http.get<AdminCommunityEntry[]>(`/admin/community/records${query({ section, search })}`),
   moderate: (id: string, decision: 'APPROVE' | 'REJECT', reason: string) =>
     http.post<void>(`/admin/community/contributions/${id}/moderation`, { decision, reason }),
   ranking: (params: AdminRankingQuery = {}) =>
     http.get<RankPage>(`/admin/community/ranking${query({
-      category: params.category, asOf: params.asOf, limit: params.limit,
+      category: params.category, search: params.search, asOf: params.asOf, limit: params.limit,
     })}`),
   pending: (limit = 50) =>
     http.get<PendingContributionView[]>(`/admin/community/contributions/pending${query({ limit })}`),

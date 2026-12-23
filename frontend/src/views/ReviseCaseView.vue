@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '../api/http'
-import { casesApi, categoryText, newRequestKey } from '../api/cases'
+import { casesApi, newRequestKey } from '../api/cases'
 import type { CaseDetail, RevisionAssistQuestion, SourceInput } from '../api/cases'
 import SourceEditor from '../components/SourceEditor.vue'
 import AmountField from '../components/AmountField.vue'

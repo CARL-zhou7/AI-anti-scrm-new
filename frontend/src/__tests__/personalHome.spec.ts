@@ -268,6 +268,9 @@ it('links reverse records to their mode-specific routes and reserves video for W
     await flushPromises()
     expect(app.get('[data-testid=activity-empty]').text()).toBe('暂无反向演练记录')
     expect(app.find('main a[href="/simulations/22/report"]').exists()).toBe(false)
+    const start = app.get('[data-testid=reverse-start]')
+    expect(start.text()).toBe('开始体验')
+    expect(start.attributes('href')).toBe('/configuration')
   } finally {
     app.unmount()
   }

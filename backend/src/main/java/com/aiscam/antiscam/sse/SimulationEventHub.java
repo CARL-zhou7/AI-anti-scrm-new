@@ -30,8 +30,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @Component
 public class SimulationEventHub {
     private static final Logger log = LoggerFactory.getLogger(SimulationEventHub.class);
-    private final Map<Long, List<Subscriber>> subscribers = new ConcurrentHashMap<>();
-    private final Map<Long, Instant> lastDisconnectedAt = new ConcurrentHashMap<>();
+    private final Map<Long, StreamGroup> streams = new ConcurrentHashMap<>();
     private final ObjectMapper mapper;
     private final SimulationProperties properties;
     private final Clock clock;
@@ -43,6 +42,12 @@ public class SimulationEventHub {
     }
 
     public record SimulationEvent(String type, long sessionId, long stateVersion, Object data) {}
+
+    private static final class StreamGroup {
+        final List<Subscriber> subscribers = new CopyOnWriteArrayList<>();
+        boolean trackDisconnects;
+        volatile Instant lastDisconnectedAt;
+    }
 
     private static final class Subscriber {
         private final SseEmitter emitter;
@@ -56,7 +61,11 @@ public class SimulationEventHub {
     public SseEmitter subscribe(long sessionId, String httpSessionId, SimulationEvent initialState) {
         var emitter = new SseEmitter(properties.getSse().getEmitterTimeoutMs());
         var subscriber = new Subscriber(emitter, httpSessionId);
-        subscribers.computeIfAbsent(sessionId, k -> new CopyOnWriteArrayList<>()).add(subscriber);
+        streams.compute(sessionId, (id, group) -> {
+            if (group == null) group = new StreamGroup();
+            group.subscribers.add(subscriber);
+            return group;
+        });
         Runnable remove = () -> detach(sessionId, subscriber);
         emitter.onCompletion(remove);
         emitter.onTimeout(remove);
@@ -71,23 +80,47 @@ public class SimulationEventHub {
     }
 
     public void publish(SimulationEvent event) {
-        for (var subscriber : subscribers.getOrDefault(event.sessionId(), List.of())) send(event.sessionId(), subscriber, event);
+        for (var subscriber : subscribers(event.sessionId())) send(event.sessionId(), subscriber, event);
     }
 
     /** Completes every stream of a simulation (after an interruption has been published). */
     public void close(long sessionId) {
-        var list = subscribers.remove(sessionId);
-        if (list != null) list.forEach(s -> s.emitter().complete());
-        lastDisconnectedAt.remove(sessionId);
+        var group = streams.remove(sessionId);
+        if (group != null) group.subscribers.forEach(s -> s.emitter().complete());
     }
 
-    public int activeCount(long sessionId) { return subscribers.getOrDefault(sessionId, List.of()).size(); }
+    public void trackDisconnects(long sessionId) {
+        streams.compute(sessionId, (id, group) -> {
+            if (group == null) group = new StreamGroup();
+            group.trackDisconnects = true;
+            return group;
+        });
+    }
 
-    public Instant lastDisconnectedAt(long sessionId) { return lastDisconnectedAt.get(sessionId); }
+    /** The report stream can stay open after finish, but has no connection-lost deadline. */
+    public void stopTrackingDisconnects(long sessionId) {
+        streams.computeIfPresent(sessionId, (id, group) -> {
+            group.trackDisconnects = false;
+            group.lastDisconnectedAt = null;
+            return group.subscribers.isEmpty() ? null : group;
+        });
+    }
+
+    private List<Subscriber> subscribers(long sessionId) {
+        var group = streams.get(sessionId);
+        return group == null ? List.of() : group.subscribers;
+    }
+
+    public int activeCount(long sessionId) { return subscribers(sessionId).size(); }
+
+    public Instant lastDisconnectedAt(long sessionId) {
+        var group = streams.get(sessionId);
+        return group == null ? null : group.lastDisconnectedAt;
+    }
 
     @EventListener
     public void onSessionIdChanged(SessionIdChangedEvent event) {
-        subscribers.values().forEach(list -> list.forEach(s -> {
+        streams.values().forEach(group -> group.subscribers.forEach(s -> {
             if (s.httpSessionId().equals(event.getOldSessionId())) s.httpSessionId = event.getNewSessionId();
         }));
     }
@@ -96,13 +129,13 @@ public class SimulationEventHub {
     @EventListener
     public void onHttpSessionDestroyed(HttpSessionDestroyedEvent event) {
         String id = event.getId();
-        subscribers.forEach((sessionId, list) -> list.stream().filter(s -> s.httpSessionId().equals(id))
+        streams.forEach((sessionId, group) -> group.subscribers.stream().filter(s -> s.httpSessionId().equals(id))
                 .forEach(s -> { s.emitter().complete(); detach(sessionId, s); }));
     }
 
     @Scheduled(fixedDelayString = "${app.simulation.sse.heartbeat-ms:15000}")
     public void heartbeat() {
-        subscribers.forEach((sessionId, list) -> list.forEach(s -> {
+        streams.forEach((sessionId, group) -> group.subscribers.forEach(s -> {
             try { s.emitter().send(SseEmitter.event().comment("ping")); }
             catch (IOException | IllegalStateException e) { detach(sessionId, s); }
         }));
@@ -134,9 +167,11 @@ public class SimulationEventHub {
     }
 
     private void detach(long sessionId, Subscriber subscriber) {
-        var list = subscribers.get(sessionId);
-        if (list != null && list.remove(subscriber)) {
-            if (list.isEmpty()) lastDisconnectedAt.put(sessionId, clock.instant());
-        }
+        streams.computeIfPresent(sessionId, (id, group) -> {
+            if (!group.subscribers.remove(subscriber) || !group.subscribers.isEmpty()) return group;
+            if (!group.trackDisconnects) return null;
+            group.lastDisconnectedAt = clock.instant();
+            return group;
+        });
     }
 }

@@ -5,6 +5,7 @@ import SimulationView from '../views/SimulationView.vue'
 import SimulationStage from '../components/simulation/SimulationStage.vue'
 import { useAuthStore } from '../stores/auth'
 import { contentApi } from '../api/content'
+import { communityExperienceApi } from '../api/communityExperience'
 import { simulationApi } from '../api/simulation'
 import { adminApi } from '../api/admin'
 import { ApiError } from '../api/http'
@@ -12,8 +13,11 @@ import { CARDS_MS, PerformanceDirector } from '../simulation/performanceDirector
 import type { Configuration, ScammerDraft, SimulationEventEnvelope, SimulationState } from '../api/types'
 
 const push = vi.hoisted(() => vi.fn())
+const query = vi.hoisted(() => ({
+  scenarioId: '1', scammerProfileId: '1', victimProfileId: '1', communityExperienceId: undefined as string | undefined,
+}))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: { scenarioId: '1', scammerProfileId: '1', victimProfileId: '1' } }),
+  useRoute: () => ({ query }),
   useRouter: () => ({ push, replace: vi.fn() }), onBeforeRouteLeave: vi.fn(),
 }))
 vi.mock('../simulation/assetPreloader', () => ({ preloadImages: () => Promise.resolve() }))
@@ -41,6 +45,7 @@ function state(review: boolean): SimulationState {
 let receive: (event: SimulationEventEnvelope) => void
 beforeEach(() => {
   vi.useFakeTimers()
+  query.communityExperienceId = undefined
   sessionStorage.clear()
   setActivePinia(createPinia())
   vi.spyOn(contentApi, 'listScenarios').mockResolvedValue([configuration.scenario])
@@ -49,7 +54,7 @@ beforeEach(() => {
   vi.spyOn(simulationApi, 'openStream').mockImplementation((_id, callback) => { receive = callback; return vi.fn() })
   vi.spyOn(simulationApi, 'presentOpening').mockResolvedValue({ effect: 'APPLIED', state: state(true) })
 })
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); sessionStorage.clear() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); sessionStorage.clear() })
 
 async function open(admin: boolean, review = true) {
   useAuthStore().account = { id: '7', username: '测试', role: admin ? 'ADMIN' : 'USER' }
@@ -62,6 +67,29 @@ async function open(admin: boolean, review = true) {
   await vi.advanceTimersByTimeAsync(CARDS_MS)
   return wrapper
 }
+
+it('does not recover a WATCH session left by a different account or role', async () => {
+  sessionStorage.setItem('anti-scam.live-session:ADMIN:7', '62')
+  sessionStorage.setItem('anti-scam.live-session:USER:8', '63')
+  const load = vi.spyOn(simulationApi, 'state')
+  const wrapper = await open(false)
+  expect(load).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem('anti-scam.live-session:USER:7')).toBe('5')
+  expect(sessionStorage.getItem('anti-scam.live-session:ADMIN:7')).toBe('62')
+  expect(sessionStorage.getItem('anti-scam.live-session:USER:8')).toBe('63')
+  wrapper.unmount()
+})
+
+it('previews and starts an admitted community WATCH case as an administrator', async () => {
+  query.communityExperienceId = 'admitted:30'
+  const get = vi.spyOn(communityExperienceApi, 'get').mockResolvedValue({
+    id: 'admitted:30', topicId: '41', scenarioId: '1', title: '准入案例', introduction: '社区案例简介', modes: ['WATCH'],
+  })
+  const wrapper = await open(true)
+  expect(get).toHaveBeenCalledWith('admitted:30')
+  expect(simulationApi.start).toHaveBeenCalledWith(expect.objectContaining({ communityExperienceId: 'admitted:30' }))
+  wrapper.unmount()
+})
 
 it('flaps the stage sprite only for the active speaker and respects an uploaded frame', async () => {
   const scammer = { ...configuration.scammer,
@@ -144,8 +172,12 @@ it('shows adopted changes inside the orb and returns without leaving or pausing'
   wrapper.unmount()
 })
 
-it('keeps legacy automatic sessions without a review gate', async () => {
+it('starts WATCH without randomUUID and keeps legacy automatic sessions without a review gate', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) })
   const wrapper = await open(false, false)
+  expect(simulationApi.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    startRequestId: 'ffffffff-ffff-4fff-bfff-ffffffffffff',
+  }))
   expect(wrapper.find('[data-testid="magic-orb"]').exists()).toBe(false)
   expect(wrapper.find('[data-testid="review-hint"]').exists()).toBe(false)
   wrapper.unmount()

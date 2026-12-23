@@ -38,6 +38,7 @@ beforeEach(() => microphone())
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 it('uploads a private submission recording and emits the editable transcript', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) })
   const postForm = vi.spyOn(http, 'postForm').mockResolvedValue({
     transcriptId: '9', status: 'READY', expiresAt: '2026-12-09T00:00:00Z', text: '合成语音转写文本',
   } as never)
@@ -52,7 +53,7 @@ it('uploads a private submission recording and emits the editable transcript', a
   expect(postForm).toHaveBeenCalledTimes(1)
   const form = postForm.mock.calls[0][1] as FormData
   expect(form.get('purpose')).toBe('SUBMISSION')
-  expect(String(form.get('requestKey'))).toMatch(/^[0-9a-f-]{36}$/)
+  expect(form.get('requestKey')).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff')
   expect(wrapper.emitted('update:text')?.at(-1)).toEqual(['合成语音转写文本'])
   expect(wrapper.text()).toContain('转写完成')
 })

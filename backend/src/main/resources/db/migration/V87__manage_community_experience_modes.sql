@@ -1,0 +1,3 @@
+ALTER TABLE community_branch
+  ADD COLUMN watch_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN reverse_enabled BOOLEAN NOT NULL DEFAULT TRUE;

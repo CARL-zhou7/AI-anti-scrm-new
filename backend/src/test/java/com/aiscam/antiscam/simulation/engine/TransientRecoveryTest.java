@@ -48,4 +48,35 @@ class TransientRecoveryTest {
         assertFalse(live.finalAnalysisCalls.containsKey(7));
         verifyNoInteractions(transitions);
     }
+
+    @Test void watchInterruptsAfterTheSameStageRunsOutOfRecoveryAttempts() {
+        var props = new SimulationProperties();
+        props.getLlm().setTransientRetries(1);
+        var sessions = mock(SimulationSessionRepository.class);
+        var session = mock(SimulationSession.class);
+        when(session.isRunning()).thenReturn(true);
+        when(session.getCurrentRoundNo()).thenReturn(7);
+        when(sessions.findById(205L)).thenReturn(Optional.of(session));
+        var rounds = mock(SimulationRoundRepository.class);
+        var round = mock(SimulationRound.class);
+        when(round.getPhase()).thenReturn(RoundPhase.ANALYZING);
+        when(rounds.findBySessionIdAndRoundNo(205L, 7)).thenReturn(Optional.of(round));
+        var transitions = mock(SimulationTransitions.class);
+        var scheduler = mock(ThreadPoolTaskScheduler.class);
+        var lanes = mock(SessionLanes.class);
+        doAnswer(call -> { call.<Runnable>getArgument(1).run(); return null; }).when(lanes).run(eq(205L), any(Runnable.class));
+        var engine = new SimulationOrchestrator(transitions, sessions, rounds, null, null, null, null, null, null, null,
+                props, scheduler, lanes, Clock.systemUTC(), null, null);
+        var live = new SimulationOrchestrator.Live(205);
+        ReflectionTestUtils.invokeMethod(engine, "recover", live, InterruptionCode.ANALYSIS_FAILED);
+        var timer = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).schedule(timer.capture(), any(Instant.class));
+        verifyNoInteractions(transitions);
+
+        timer.getValue().run();
+        ReflectionTestUtils.invokeMethod(engine, "recover", live, InterruptionCode.ANALYSIS_FAILED);
+
+        verify(transitions).interrupt(205L, InterruptionCode.ANALYSIS_FAILED);
+        verifyNoMoreInteractions(scheduler);
+    }
 }

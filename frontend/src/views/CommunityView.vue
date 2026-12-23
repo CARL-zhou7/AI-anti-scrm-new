@@ -2,20 +2,11 @@
 import { computed, onMounted, ref } from 'vue'
 import { communityApi } from '../api/community'
 import type { CommunityCase, CommunityOutcomeGroup, RankView } from '../api/community'
-import { categories, categoryText } from '../api/cases'
+import { categoryText } from '../api/cases'
 import { formatShanghai } from '../utils/time'
 import CommunityNotices from '../components/CommunityNotices.vue'
-import { useAuthStore } from '../stores/auth'
+import CommunityTypeFilter from '../components/CommunityTypeFilter.vue'
 
-const auth = useAuthStore()
-const maxPinned = 15
-const defaultTypes = categories.map(type => type.value)
-const pinnedKey = `community-pinned-types:${auth.account?.id ?? 'guest'}`
-const pinnedTypes = ref(readPinnedTypes())
-const draftTypes = ref<string[]>([]), foundTypes = ref<string[]>([])
-const typeDialog = ref<HTMLDialogElement | null>(null)
-const typeMode = ref<'other' | 'custom'>('other'), typeSearch = ref(''), typeMessage = ref('')
-const catalogStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const items = ref<CommunityCase[]>([]), cursor = ref<string | null>(null), hasMore = ref(false)
 const busy = ref(true), error = ref('')
 const ranking = ref<RankView[]>([]), rankingAsOf = ref('')
@@ -29,69 +20,9 @@ const groupsBusy = ref(true), groupsError = ref('')
 let feedRequest = 0, rankingRequest = 0
 const visibleGroups = computed(() => selectedTopicId.value
   ? groups.value.filter(group => group.topicId === selectedTopicId.value)
-  : groups.value.filter(group => group.outcomes.length > 0 && !items.value.some(item => item.topicId === group.topicId)))
+  : groups.value.filter(group => group.outcomes.length > 0 && !items.value.some(item => item.topicId === group.topicId)
+    && (!submittedSearch.value || group.title.toLocaleLowerCase().includes(submittedSearch.value.toLocaleLowerCase()))))
 const outcomesByTopic = computed(() => new Map(groups.value.map(group => [group.topicId, group.outcomes])))
-const otherCategory = computed(() => categoryFilter.value && !pinnedTypes.value.includes(categoryFilter.value) ? categoryFilter.value : '')
-const typeOptions = computed(() => {
-  const query = typeSearch.value.trim().toLocaleLowerCase()
-  return [...new Set([...defaultTypes, ...foundTypes.value, ...pinnedTypes.value])]
-    .filter(type => (typeMode.value === 'custom' || !pinnedTypes.value.includes(type))
-      && categoryText(type).toLocaleLowerCase().includes(query))
-})
-
-function readPinnedTypes() {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(pinnedKey) ?? 'null')
-    if (Array.isArray(saved)) {
-      return [...new Set(saved.filter((value): value is string => typeof value === 'string' && Boolean(value.trim())))].slice(0, maxPinned)
-    }
-  } catch { /* Ignore unavailable or invalid preferences. */ }
-  return [...defaultTypes]
-}
-
-async function loadTypes() {
-  if (catalogStatus.value === 'loading' || catalogStatus.value === 'ready') return
-  catalogStatus.value = 'loading'
-  try {
-    const discovered = new Set(foundTypes.value)
-    let nextCursor: string | undefined
-    do {
-      const page = await communityApi.list(undefined, nextCursor, undefined, 'ALL', 100)
-      for (const { category } of page.items) discovered.add(category)
-      nextCursor = page.nextCursor ?? undefined
-    } while (nextCursor)
-    foundTypes.value = [...discovered]
-    catalogStatus.value = 'ready'
-  } catch { catalogStatus.value = 'error' }
-}
-
-function openTypes(mode: 'other' | 'custom') {
-  typeMode.value = mode
-  typeSearch.value = ''
-  typeMessage.value = ''
-  draftTypes.value = [...pinnedTypes.value]
-  typeDialog.value?.showModal()
-  void loadTypes()
-}
-
-function togglePinned(type: string) {
-  typeMessage.value = ''
-  if (draftTypes.value.includes(type)) draftTypes.value = draftTypes.value.filter(value => value !== type)
-  else if (draftTypes.value.length < maxPinned) draftTypes.value = [...draftTypes.value, type]
-  else typeMessage.value = `已选满 ${maxPinned} 个类型，请先取消一项。`
-}
-
-function typeLabel(type: string) {
-  const label = categoryText(type)
-  return label === type ? label : `${label}（历史类型）`
-}
-
-function saveTypes() {
-  pinnedTypes.value = [...draftTypes.value]
-  try { localStorage.setItem(pinnedKey, JSON.stringify(pinnedTypes.value)) } catch { /* Keep the current page selection. */ }
-  typeDialog.value?.close()
-}
-
 function selectCategory(type: string) {
   selectedTopicId.value = ''
   if (categoryFilter.value === type) return
@@ -178,20 +109,7 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
               type="button" :aria-pressed="!selectedTopicId && feedFilter === value" :data-testid="value === 'ALL' ? 'community-category-all' : undefined"
               @click="selectFeed(value)">{{ label }}</button>
           </div>
-          <div class="case-type-row" role="group" aria-label="诈骗类型筛选">
-            <div class="type-scroll" data-testid="community-type-scroll">
-              <button class="chip" type="button" :class="{ 'chip-active': !categoryFilter }" :aria-pressed="!categoryFilter"
-                @click="selectCategory('')">全部类型</button>
-              <button v-for="type in pinnedTypes" :key="type" class="chip" type="button"
-                :class="{ 'chip-active': categoryFilter === type }" :aria-pressed="categoryFilter === type"
-                @click="selectCategory(type)">{{ typeLabel(type) }}</button>
-            </div>
-            <div class="type-actions">
-              <button class="chip" type="button" :class="{ 'chip-active': otherCategory }" aria-haspopup="dialog"
-                @click="openTypes('other')">其他<span v-if="otherCategory"> · {{ typeLabel(otherCategory) }}</span></button>
-              <button class="chip type-custom" type="button" aria-haspopup="dialog" @click="openTypes('custom')">自定义</button>
-            </div>
-          </div>
+          <CommunityTypeFilter :model-value="categoryFilter" :load-types="communityApi.caseTypes" @select="selectCategory" />
           <details v-if="groups.length" class="outcome-filters" :open="Boolean(selectedTopicId)">
             <summary>按案例查看保留结果</summary>
             <div class="category-filter">
@@ -304,33 +222,6 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
         <CommunityNotices />
       </aside>
     </div>
-    <dialog ref="typeDialog" class="type-dialog" aria-labelledby="type-dialog-title">
-      <header class="section-heading">
-        <h2 id="type-dialog-title">{{ typeMode === 'custom' ? '自定义诈骗类型' : '其他诈骗类型' }}</h2>
-        <button class="text-button" type="button" aria-label="关闭类型选择" @click="typeDialog?.close()">关闭</button>
-      </header>
-      <label class="type-search">查找诈骗类型<input v-model="typeSearch" type="search" placeholder="输入类型名称" autofocus /></label>
-      <p v-if="typeMode === 'custom'" class="field-help" aria-live="polite">已选 {{ draftTypes.length }} / {{ maxPinned }} 个快捷类型</p>
-      <p v-if="catalogStatus === 'loading'" class="field-help" role="status">正在读取社区案例类型…</p>
-      <p v-if="catalogStatus === 'error'" class="field-help" role="alert">部分案例类型暂未加载。<button class="text-button" type="button" @click="loadTypes">重试</button></p>
-      <div class="type-options" role="group" aria-label="可选诈骗类型">
-        <template v-if="typeMode === 'custom'">
-          <label v-for="type in typeOptions" :key="type" class="type-option">
-            <input type="checkbox" :checked="draftTypes.includes(type)"
-              @change="togglePinned(type); ($event.target as HTMLInputElement).checked = draftTypes.includes(type)" />
-            {{ typeLabel(type) }}
-          </label>
-        </template>
-        <button v-for="type in typeMode === 'other' ? typeOptions : []" :key="type" type="button" class="type-option"
-          @click="selectCategory(type); typeDialog?.close()">{{ typeLabel(type) }}</button>
-      </div>
-      <p v-if="!typeOptions.length && catalogStatus === 'ready'" class="field-help">{{ typeSearch ? '没有匹配的诈骗类型。' : '当前没有其他可选类型。' }}</p>
-      <p v-if="typeMessage" class="field-help" role="status">{{ typeMessage }}</p>
-      <footer v-if="typeMode === 'custom'" class="type-dialog-actions">
-        <button class="button button-light" type="button" @click="typeDialog?.close()">取消</button>
-        <button class="button button-primary" type="button" @click="saveTypes">保存</button>
-      </footer>
-    </dialog>
   </div>
 </template>
 
@@ -353,23 +244,10 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
 .category-filter { display:flex; flex-wrap:wrap; gap:8px; }
 .feed-search { display:grid; grid-template-columns:minmax(0,1fr) auto; margin:12px 0 16px; align-items:end; }
 .feed-search label { display:grid; gap:4px; font-size:13px; color:var(--muted); }
-.feed-search input,.type-search input { width:100%; min-width:0; padding:8px; border:1px solid var(--border); border-radius:4px; color:var(--ink); background:#fff; }
+.feed-search input { width:100%; min-width:0; padding:8px; border:1px solid var(--border); border-radius:4px; color:var(--ink); background:#fff; }
 .chip { border:1px solid var(--border); background:var(--surface); border-radius:999px; padding:6px 12px; cursor:pointer; }
 .chip-active { background:var(--navy); color:#fff; border-color:var(--navy); }
 .personal-filters { display:grid; gap:6px; }
-.case-type-row { display:flex; align-items:flex-start; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border); }
-.type-scroll { display:flex; gap:8px; min-width:0; overflow-x:auto; overscroll-behavior-x:contain; padding:4px 3px 6px; }
-.type-scroll .chip { flex:none; white-space:nowrap; }
-.type-actions { display:flex; gap:6px; flex:none; padding-top:4px; margin-left:auto; }
-.type-actions button { white-space:nowrap; max-width:10rem; overflow:hidden; text-overflow:ellipsis; }
-.type-custom { color:#254e70; font-weight:700; }
-.type-dialog { width:min(620px,calc(100% - 28px)); max-height:calc(100dvh - 32px); padding:20px; color:var(--ink); background:var(--surface); border:1px solid var(--border); border-radius:6px; }
-.type-dialog::backdrop { background:rgb(12 23 39 / .5); }
-.type-search { display:grid; gap:5px; margin:12px 0; font-size:14px; }
-.type-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:6px; max-height:36vh; overflow:auto; padding:5px; }
-.type-option { display:flex; gap:8px; align-items:center; padding:8px; text-align:left; font:inherit; color:var(--ink); border:1px solid var(--border); background:#fff; border-radius:4px; }
-.type-option:hover,.type-option:has(input:checked) { background:var(--ice); }
-.type-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
 .ranking-section { border-top:3px solid #486e8b; }
 .ranking-note { margin:6px 0 12px; }
 .ranking-load-error { border-left:4px solid #c79a45; background:#fdf7e8; color:#5a4a2a; padding:8px 12px; font-size:13px; margin:8px 0; }
@@ -404,6 +282,5 @@ onMounted(() => { void load(); void loadRanking(); void loadGroups() })
 }
 @media (max-width:560px) {
   .community-heading { padding:18px; }
-  .type-actions button:first-child { max-width:5.5rem; }
 }
 </style>

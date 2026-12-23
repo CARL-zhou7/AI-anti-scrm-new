@@ -35,10 +35,10 @@ class V47MigrationIT {
                 """.formatted(sessionId));
         }
 
-        var latest = Flyway.configure().dataSource(url, "root", "").load();
-        latest.migrate();
-        latest.validate();
-        assertTrue(Integer.parseInt(latest.info().current().getVersion().getVersion()) >= 47);
+        var migration = Flyway.configure().dataSource(url, "root", "").target("47").load();
+        migration.migrate();
+        migration.validate();
+        assertEquals("47", migration.info().current().getVersion().getVersion());
 
         try (var c = DriverManager.getConnection(url, "root", "")) {
             // Old sessions keep a null snapshot; new ones can freeze a JSON array.
